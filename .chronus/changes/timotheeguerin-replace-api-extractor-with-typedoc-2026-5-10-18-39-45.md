@@ -11,6 +11,7 @@ packages:
   - "@alloy-js/msbuild"
   - "@alloy-js/python"
   - "@alloy-js/typescript"
+  - "@alloy-js/typespec"
 ---
 
 Replace API Extractor with TypeDoc for documentation generation

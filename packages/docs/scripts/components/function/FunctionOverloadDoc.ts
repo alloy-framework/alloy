@@ -18,10 +18,9 @@ export interface FunctionOverloadDocProps {
 }
 
 export function FunctionOverloadDoc(props: FunctionOverloadDocProps) {
-  const root =
-    props.omitOverloadIndex ? MdxParagraph() : (
-      MdxSection({ title: `Overload ${props.fn.overloadIndex}` })
-    );
+  const root = props.omitOverloadIndex
+    ? MdxParagraph()
+    : MdxSection({ title: `Overload ${props.fn.overloadIndex}` });
 
   return root.children(
     Summary({ type: props.fn }),

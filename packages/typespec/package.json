@@ -1,0 +1,88 @@
+{
+  "name": "@alloy-js/typespec",
+  "version": "0.2.1",
+  "description": "",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alloy-framework/alloy.git"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "development": "./dist/dev/src/index.js",
+      "import": "./dist/src/index.js"
+    },
+    "./builtins": {
+      "source": "./src/builtins/index.ts",
+      "development": "./dist/dev/src/builtins/index.js",
+      "import": "./dist/src/builtins/index.js"
+    },
+    "./stc": {
+      "source": "./src/components/stc/index.ts",
+      "development": "./dist/dev/src/components/stc/index.js",
+      "import": "./dist/src/components/stc/index.js"
+    },
+    "./testing": {
+      "source": "./testing/index.ts",
+      "development": "./dist/dev/testing/index.js",
+      "import": "./dist/testing/index.js"
+    }
+  },
+  "imports": {
+    "#components/*": {
+      "source": "./src/components/*",
+      "development": "./dist/dev/src/components/*",
+      "default": "./dist/src/components/*"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "development": "./dist/dev/src/index.js",
+        "import": "./dist/src/index.js"
+      },
+      "./builtins": {
+        "development": "./dist/dev/src/builtins/index.js",
+        "import": "./dist/src/builtins/index.js"
+      },
+      "./stc": {
+        "development": "./dist/dev/src/components/stc/index.js",
+        "import": "./dist/src/components/stc/index.js"
+      },
+      "./testing": {
+        "development": "./dist/dev/testing/index.js",
+        "import": "./dist/testing/index.js"
+      }
+    },
+    "imports": {
+      "#components/*": {
+        "development": "./dist/dev/src/components/*",
+        "default": "./dist/src/components/*"
+      }
+    }
+  },
+  "scripts": {
+    "build": "alloy build --with-dev",
+    "clean": "rimraf dist/ .temp/",
+    "test:watch": "vitest -w",
+    "watch": "alloy build --watch",
+    "test": "vitest run",
+    "format": "oxfmt --write src test"
+  },
+  "keywords": [],
+  "license": "MIT",
+  "dependencies": {
+    "@alloy-js/core": "workspace:~",
+    "change-case": "catalog:",
+    "pathe": "catalog:"
+  },
+  "devDependencies": {
+    "@alloy-js/cli": "workspace:~",
+    "@alloy-js/rollup-plugin": "workspace:~",
+    "@rollup/plugin-typescript": "catalog:",
+    "concurrently": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "type": "module"
+}

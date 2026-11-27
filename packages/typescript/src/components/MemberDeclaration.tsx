@@ -1,14 +1,13 @@
-import {
-  MemberDeclaration as CoreMemberDeclaration,
+import type {
   MemberDeclarationPropsWithInfo as CoreMemberDeclarationPropsWithInfo,
   MemberDeclarationPropsWithSymbol as CoreMemberDeclarationPropsWithSymbol,
 } from "@alloy-js/core";
-import { TypeScriptElements, useTSNamePolicy } from "../name-policy.js";
-import {
-  createStaticMemberSymbol,
-  TSOutputSymbol,
-  TSSymbolFlags,
-} from "../symbols/index.js";
+import { MemberDeclaration as CoreMemberDeclaration } from "@alloy-js/core";
+
+import type { TypeScriptElements } from "../name-policy.js";
+import { useTSNamePolicy } from "../name-policy.js";
+import type { TSOutputSymbol } from "../symbols/index.js";
+import { createStaticMemberSymbol, TSSymbolFlags } from "../symbols/index.js";
 
 export interface MemberDeclarationPropsWithInfo extends CoreMemberDeclarationPropsWithInfo {
   /**
@@ -38,8 +37,9 @@ export function MemberDeclaration(props: Readonly<MemberDeclarationProps>) {
   if ("symbol" in props) {
     sym = props.symbol;
   } else {
-    const tsFlags: TSSymbolFlags =
-      props.nullish ? TSSymbolFlags.Nullish : TSSymbolFlags.None;
+    const tsFlags: TSSymbolFlags = props.nullish
+      ? TSSymbolFlags.Nullish
+      : TSSymbolFlags.None;
 
     sym = createStaticMemberSymbol(props.name!, {
       refkeys: props.refkey,

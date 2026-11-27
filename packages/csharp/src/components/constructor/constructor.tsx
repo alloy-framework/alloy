@@ -1,22 +1,24 @@
-import { MethodScope } from "#components/method-scope.jsx";
+import type { Refkey } from "@alloy-js/core";
 import {
   Block,
   For,
   Indent,
   MemberDeclaration,
   MemberName,
-  Refkey,
 } from "@alloy-js/core";
-import { Children } from "@alloy-js/core/jsx-runtime";
-import {
-  AccessModifiers,
-  computeModifiersPrefix,
-  getAccessModifier,
-} from "../../modifiers.js";
+import type { Children } from "@alloy-js/core/jsx-runtime";
+
+import { MethodScope } from "#components/method-scope.jsx";
+
+import type { AccessModifiers } from "../../modifiers.js";
+import { computeModifiersPrefix, getAccessModifier } from "../../modifiers.js";
 import { useNamedTypeScope } from "../../scopes/contexts.js";
 import { MethodSymbol } from "../../symbols/method.js";
+import type { AttributesProp } from "../attributes/attributes.jsx";
+import { AttributeList } from "../attributes/attributes.jsx";
 import { DocWhen } from "../doc/comment.jsx";
-import { ParameterProps, Parameters } from "../parameters/parameters.jsx";
+import type { ParameterProps } from "../parameters/parameters.jsx";
+import { Parameters } from "../parameters/parameters.jsx";
 
 /**
  * Properties for {@link Constructor} component.
@@ -30,6 +32,20 @@ export interface ConstructorProps extends AccessModifiers {
 
   /** Refkey */
   refkey?: Refkey;
+
+  /**
+   * Define attributes to attach
+   * @example
+   * ```tsx
+   * <Constructor public attributes={[<Attribute name="Test" />]} />
+   * ```
+   * This will produce:
+   * ```csharp
+   * [Test]
+   * public MyClass()
+   * ```
+   */
+  attributes?: AttributesProp;
 
   /**
    * Arguments to pass to the base class constructor.
@@ -86,17 +102,17 @@ export function Constructor(props: ConstructorProps) {
 
   const modifiers = computeModifiersPrefix([getAccessModifier(props)]);
 
-  const initializer =
-    props.baseConstructor ?
-      <ConstructorInitializer keyword="base" args={props.baseConstructor} />
-    : props.thisConstructor ?
-      <ConstructorInitializer keyword="this" args={props.thisConstructor} />
-    : null;
+  const initializer = props.baseConstructor ? (
+    <ConstructorInitializer keyword="base" args={props.baseConstructor} />
+  ) : props.thisConstructor ? (
+    <ConstructorInitializer keyword="this" args={props.thisConstructor} />
+  ) : null;
 
   return (
     <MemberDeclaration symbol={ctorSymbol}>
       <MethodScope>
         <DocWhen doc={props.doc} />
+        <AttributeList attributes={props.attributes} endline />
         {modifiers}
         <MemberName />
         <Parameters parameters={props.parameters} />

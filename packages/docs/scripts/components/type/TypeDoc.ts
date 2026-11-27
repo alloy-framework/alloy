@@ -26,11 +26,11 @@ export function TypeDoc(props: TypeDocProps) {
 
   return DocSourceFile({ title, declares: [apiType] }).children(
     Summary({ type: apiType }),
-    apiType.kind === ApiItemKind.TypeAlias ?
-      MdxParagraph().children(
-        Code({ language: "ts" }).children(cleanExcerpt(apiType.excerpt.text)),
-      )
-    : TypeMembers({ type: apiType as ApiInterface | ApiClass }),
+    apiType.kind === ApiItemKind.TypeAlias
+      ? MdxParagraph().children(
+          Code({ language: "ts" }).children(cleanExcerpt(apiType.excerpt.text)),
+        )
+      : TypeMembers({ type: apiType as ApiInterface | ApiClass }),
     Remarks({ type: apiType }),
     Examples({ type: apiType }),
     SeeAlso({ type: apiType }),

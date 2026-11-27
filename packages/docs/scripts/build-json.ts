@@ -1,3 +1,6 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import {
   render,
   stc,
@@ -5,9 +8,8 @@ import {
   type OutputDirectory,
 } from "@alloy-js/core";
 import { Output, SourceDirectory } from "@alloy-js/core/stc";
-import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { Application, normalizePath } from "typedoc";
+
 import {
   ComponentDoc,
   ContextDoc,
@@ -21,8 +23,8 @@ import { ContentRootDir } from "./contexts/content-root-dir.js";
 import { ImportPathContext } from "./contexts/import-path.js";
 import {
   ApiItemKind,
+  createApiModelFromTypedoc,
   ExcerptTokenKind,
-  loadTypedocJson,
   type ApiClass,
   type ApiFunction,
   type ApiInterface,
@@ -36,25 +38,26 @@ const rootDir = resolve(import.meta.dirname, "../src/content/docs");
 const docPath = resolve(rootDir, "reference");
 const repoRoot = resolve(import.meta.dirname, "../../..");
 
-// Step 1: Run TypeDoc to generate JSON
-const typedocOut = resolve(import.meta.dirname, "../.typedoc-out/api.json");
-const typedocOutDir = resolve(import.meta.dirname, "../.typedoc-out");
-
-if (!existsSync(typedocOutDir)) {
-  mkdirSync(typedocOutDir, { recursive: true });
-}
-
+// Step 1: Run TypeDoc programmatically to extract reflection data
 console.time("typedoc");
-execSync("npx typedoc", { cwd: repoRoot, stdio: "pipe" });
+const app = await Application.bootstrapWithPlugins({
+  options: resolve(repoRoot, "typedoc.json"),
+  logLevel: "Error",
+});
+const project = await app.convert();
+if (!project) {
+  throw new Error("TypeDoc failed to convert the project.");
+}
+const projectJson = app.serializer.projectToObject(
+  project,
+  normalizePath(repoRoot),
+);
 console.timeEnd("typedoc");
 
-// Step 2: Load the TypeDoc JSON into our model
+// Step 2: Convert TypeDoc reflections into our documentation model
 console.time("loadModel");
-const apiModel = loadTypedocJson(typedocOut);
+const apiModel = createApiModelFromTypedoc(projectJson);
 console.timeEnd("loadModel");
-
-// Clean up TypeDoc output
-rmSync(typedocOutDir, { recursive: true });
 
 // Step 3: Query the model (same logic as before)
 export type DocumentationApi =
@@ -118,21 +121,15 @@ console.time("queryApis");
 const apis = queryApis(apiModel);
 // Handle the core/testing entry point
 const entryPoints: EntryPoint[] = [];
-// TypeDoc already includes testing exports in core. We filter by file path.
 const corePackage = apiModel.packages.get("core");
-if (corePackage) {
-  const testingMembers = corePackage.members.filter(
-    (m) => m.fileUrlPath && m.fileUrlPath.includes("testing/"),
-  );
-  if (testingMembers.length > 0) {
-    const testingRecord = queryMembers(testingMembers, apiModel);
-    entryPoints.push({
-      parentPackage: "core",
-      importPath: "@alloy-js/core/testing",
-      subdirectory: "testing",
-      record: testingRecord,
-    });
-  }
+const testingMembers = corePackage?.entryPoints.get("testing");
+if (testingMembers && testingMembers.length > 0) {
+  entryPoints.push({
+    parentPackage: "core",
+    importPath: "@alloy-js/core/testing",
+    subdirectory: "testing",
+    record: queryMembers(testingMembers, apiModel),
+  });
 }
 console.timeEnd("queryApis");
 
@@ -184,6 +181,7 @@ const sfs = render(
 console.timeEnd("render");
 
 console.time("writeFiles");
+rmSync(docPath, { recursive: true, force: true });
 writeSourceFiles(sfs);
 console.timeEnd("writeFiles");
 
@@ -207,11 +205,7 @@ function queryApis(model: ApiModel): DocumentationStructure {
   const apis: DocumentationStructure = { packages: {} };
 
   for (const [name, pkg] of model.packages) {
-    // Exclude testing members from main (they get their own entry point)
-    const mainMembers = pkg.members.filter(
-      (m) => !m.fileUrlPath || !m.fileUrlPath.includes("testing/"),
-    );
-    apis.packages[name] = queryMembers(mainMembers, model);
+    apis.packages[name] = queryMembers(pkg.members, model);
   }
 
   return apis;
@@ -313,7 +307,7 @@ function queryMembers(members: ApiItem[], model: ApiModel): PackageStructure {
         if (fn.overloadIndex > 1) continue;
 
         if (isComponent(fn)) {
-          const componentPropTypes = findComponentPropTypes(fn, members, model);
+          const componentPropTypes = findComponentPropTypes(fn, model);
           for (const pt of componentPropTypes) {
             propTypes.add(pt);
           }
@@ -363,7 +357,6 @@ function isComponent(fn: ApiFunction) {
 
 function findComponentPropTypes(
   fn: ApiFunction,
-  members: ApiItem[],
   model: ApiModel,
 ): ApiInterface[] {
   if (fn.parameters.length === 0) return [];

@@ -1,5 +1,23 @@
 # Changelog - @alloy-js/cli
 
+## 0.26.0
+
+No changes, version bump only.
+
+## 0.25.0
+
+### Features
+
+- [#440](https://github.com/alloy-framework/alloy/pull/440) `alloy build` now uses the native TypeScript compiler binary, adding support for TypeScript 7. Type-checking and declaration emit shell out to the project's `tsc` instead of the (now removed) programmatic compiler API, and watch mode uses Node's built-in recursive file watcher. Requires Node.js >=22.
+
+
+## 0.24.0
+
+### Bug Fixes
+
+- [#407](https://github.com/alloy-framework/alloy/pull/407) Adds a `--top-heading-level <N>` option to `install-docs` so callers can control the heading depth of the generated AGENTS.md section.
+
+
 ## 0.23.0
 
 ### Bug Fixes

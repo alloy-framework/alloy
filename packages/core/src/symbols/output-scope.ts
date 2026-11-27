@@ -6,12 +6,14 @@ import {
   trigger,
   TriggerOpTypes,
 } from "@vue/reactivity";
+
 import type { Binder } from "../binder.js";
 import { useBinder } from "../context/binder.js";
 import { inspect } from "../inspect.js";
 import { effect, shallowReactive, untrack } from "../reactivity.js";
-import { OutputDeclarationSpace, OutputSpace } from "./output-space.js";
-import { OutputSymbol } from "./output-symbol.js";
+import type { OutputSpace } from "./output-space.js";
+import { OutputDeclarationSpace } from "./output-space.js";
+import type { OutputSymbol } from "./output-symbol.js";
 
 let scopeCount = 0;
 
@@ -288,8 +290,9 @@ export abstract class OutputScope {
   }
 
   [inspect.custom]() {
-    const ownerSymbol =
-      this.ownerSymbol ? ` for ${inspect(this.ownerSymbol)}` : "";
+    const ownerSymbol = this.ownerSymbol
+      ? ` for ${inspect(this.ownerSymbol)}`
+      : "";
     return untrack(
       () => `${this.constructor.name} ${this.name}[${this.id}]${ownerSymbol}`,
     );

@@ -24,7 +24,7 @@
     "astro-expressive-code": "catalog:",
     "sharp": "catalog:",
     "tsx": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "5.9.3"
   },
   "devDependencies": {
     "@alloy-js/core": "workspace:~",
@@ -33,6 +33,7 @@
     "@alloy-js/python": "workspace:~",
     "@alloy-js/typescript": "workspace:~",
     "@types/node": "catalog:",
-    "starlight-llms-txt": "catalog:"
+    "starlight-llms-txt": "catalog:",
+    "typedoc": "catalog:"
   }
 }

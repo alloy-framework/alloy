@@ -2,8 +2,6 @@
 dist/
 # generated types
 .astro/
-# typedoc output
-.typedoc-out/
 
 # dependencies
 node_modules/

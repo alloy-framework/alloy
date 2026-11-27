@@ -1,5 +1,5 @@
+import type { Children, Refkey } from "@alloy-js/core";
 import {
-  Children,
   computed,
   createSymbol,
   emitSymbol,
@@ -10,9 +10,9 @@ import {
   MemberScope,
   moveTakenMembersTo,
   onCleanup,
-  Refkey,
   useMemberScope,
 } from "@alloy-js/core";
+
 import { JsonOutputSymbol } from "../symbols/json-symbol.js";
 import { JsonValue } from "./json-value.jsx";
 

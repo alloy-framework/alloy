@@ -1,10 +1,11 @@
+import type { Children } from "@alloy-js/core";
 import {
-  Children,
   SourceFile as CoreSourceFile,
   createSourceFileTap,
   createSymbol,
   moveTakenMembersTo,
 } from "@alloy-js/core";
+
 import { JsonFileContext } from "../context/JsonFileContext.js";
 import { JsonOutputSymbol } from "../symbols/json-symbol.js";
 import { Reference } from "./reference.jsx";

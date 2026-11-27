@@ -1,12 +1,14 @@
-import {
+import type {
   Children,
-  childrenArray,
   ComponentCreator,
   ComponentDefinition,
-  computed,
-  isComponentCreator,
   OutputSymbol,
   Refkeyable,
+} from "../index.js";
+import {
+  childrenArray,
+  computed,
+  isComponentCreator,
   symbolForRefkey,
   takeSymbols,
 } from "../index.js";
@@ -135,8 +137,8 @@ export function createAccessExpression<
     });
 
     return () => {
-      return isCallChain.value ?
-          formatCallChain(config, parts)
+      return isCallChain.value
+        ? formatCallChain(config, parts)
         : formatLinear(config, parts);
     };
   }
@@ -326,7 +328,9 @@ function formatCallChain<TPartProps extends BasePartProps, TPart>(
       }
 
       expression.push(
-        ci === 0 ? chunkExpr : (
+        ci === 0 ? (
+          chunkExpr
+        ) : (
           <>
             <sbr />
             {chunkExpr}

@@ -1,6 +1,6 @@
 {
   "name": "@alloy-js/msbuild",
-  "version": "0.23.0",
+  "version": "0.26.0",
   "description": "Alloy components for msbuild files.",
   "repository": {
     "type": "git",
@@ -31,14 +31,36 @@
       "default": "./dist/src/builtins.js"
     }
   },
+  "publishConfig": {
+    "exports": {
+      "./components": {
+        "development": "./dist/dev/src/components/index.js",
+        "import": "./dist/src/components/index.js"
+      }
+    },
+    "imports": {
+      "#test/*": "./test/*",
+      "#components/*": {
+        "development": "./dist/dev/src/components/*",
+        "default": "./dist/src/components/*"
+      },
+      "#createLibrary": {
+        "development": "./dist/dev/src/create-library.js",
+        "default": "./dist/src/create-library.js"
+      },
+      "#builtins": {
+        "development": "./dist/dev/src/builtins.js",
+        "default": "./dist/src/builtins.js"
+      }
+    }
+  },
   "scripts": {
     "build": "alloy build --with-dev",
     "clean": "rimraf dist/ .temp/",
     "test:watch": "vitest -w",
     "watch": "alloy build --watch",
     "test": "vitest run",
-    "generate:components": "node ./dist/scripts/generate-msbuild-components.js",
-    "prepack": "node ../../scripts/strip-dev-exports.js"
+    "generate:components": "node ./dist/scripts/generate-msbuild-components.js"
   },
   "keywords": [],
   "author": "jhendrix@microsoft.com",

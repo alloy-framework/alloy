@@ -1,21 +1,21 @@
+import type { Children, Namekey, Refkey } from "@alloy-js/core";
 import {
   Block,
-  Children,
   createSymbolSlot,
   List,
   MemberDeclaration,
   MemberName,
-  Namekey,
-  Refkey,
 } from "@alloy-js/core";
+
+import type { AccessModifiers } from "../../modifiers.js";
 import {
-  AccessModifiers,
   computeModifiersPrefix,
   getAccessModifier,
   makeModifiers,
 } from "../../modifiers.js";
 import { createPropertySymbol } from "../../symbols/factories.js";
-import { AttributeList, AttributesProp } from "../attributes/attributes.jsx";
+import type { AttributesProp } from "../attributes/attributes.jsx";
+import { AttributeList } from "../attributes/attributes.jsx";
 import { DocWhen } from "../doc/comment.jsx";
 
 /** Property modifiers. */
@@ -183,15 +183,16 @@ export function Property(props: PropertyProps) {
       {modifiers}
       <TypeSlot>{props.type}</TypeSlot>
       {props.nullable && "?"} <MemberName />
-      {hasAccessorBody ?
+      {hasAccessorBody ? (
         <AccessorBlock get={props.get} set={props.set} init={props.init} />
-      : <AutoAccessors
+      ) : (
+        <AutoAccessors
           get={props.get}
           set={props.set}
           init={props.init}
           initializer={props.initializer}
         />
-      }
+      )}
     </MemberDeclaration>
   );
 }

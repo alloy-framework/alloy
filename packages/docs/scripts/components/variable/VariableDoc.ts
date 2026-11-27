@@ -22,9 +22,9 @@ export function VariableDoc(props: VariableDocProps) {
 
   return DocSourceFile({ title, declares: apiVariable }).children(
     Summary({ type: apiVariable }),
-    excerptText ?
-      MdxParagraph().children(Code({ language: "ts" }).children(excerptText))
-    : "",
+    excerptText
+      ? MdxParagraph().children(Code({ language: "ts" }).children(excerptText))
+      : "",
     Remarks({ type: apiVariable }),
     Examples({ type: apiVariable }),
     SeeAlso({ type: apiVariable }),

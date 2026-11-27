@@ -1,6 +1,6 @@
 {
   "name": "@alloy-js/csharp",
-  "version": "0.23.0",
+  "version": "0.26.0",
   "description": "Alloy components for CSharp language.",
   "repository": {
     "type": "git",
@@ -46,13 +46,47 @@
       "default": "./dist/src/builtins.js"
     }
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "development": "./dist/dev/src/index.js",
+        "import": "./dist/src/index.js"
+      },
+      "./stc": {
+        "development": "./dist/dev/src/components/stc/index.js",
+        "import": "./dist/src/components/stc/index.js"
+      },
+      "./global/*": {
+        "development": "./dist/dev/src/builtins/*/index.js",
+        "import": "./dist/src/builtins/*/index.js"
+      },
+      "./testing": {
+        "development": "./dist/dev/testing/index.js",
+        "import": "./dist/testing/index.js"
+      }
+    },
+    "imports": {
+      "#test/*": "./test/*",
+      "#components/*": {
+        "development": "./dist/dev/src/components/*",
+        "default": "./dist/src/components/*"
+      },
+      "#createLibrary": {
+        "development": "./dist/dev/src/create-library.js",
+        "default": "./dist/src/create-library.js"
+      },
+      "#builtins": {
+        "development": "./dist/dev/src/builtins.js",
+        "default": "./dist/src/builtins.js"
+      }
+    }
+  },
   "scripts": {
     "build": "alloy build --with-dev",
     "clean": "rimraf dist/ .temp/",
     "test:watch": "vitest -w",
     "watch": "alloy build --watch",
-    "test": "vitest run",
-    "prepack": "node ../../scripts/strip-dev-exports.js"
+    "test": "vitest run"
   },
   "keywords": [],
   "author": "jhendrix@microsoft.com",

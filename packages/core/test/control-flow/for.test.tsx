@@ -1,5 +1,6 @@
 import { d } from "@alloy-js/core/testing";
 import { describe, expect, it } from "vitest";
+
 import { For } from "../../src/components/For.jsx";
 import { onCleanup, reactive, ref } from "../../src/index.js";
 import { flushJobs } from "../../src/scheduler.js";
@@ -287,4 +288,60 @@ it("updates joiners appropriately when items get/lose content", () => {
   items[1].content.value = "hi";
   flushJobs();
   expect(tree).toRenderTo("hi, hello");
+});
+
+it("preserves multipart joiners and following siblings when items update", () => {
+  const items = [ref("unresolved"), ref("unresolved"), ref("unresolved")];
+  const tree = (
+    <>
+      <For
+        each={items}
+        joiner={
+          <>
+            <br />
+            {"| "}
+          </>
+        }
+      >
+        {(item) => item}
+      </For>
+      <hbr />
+      after
+    </>
+  );
+
+  expect(tree).toRenderTo(`
+    unresolved
+    | unresolved
+    | unresolved
+    after
+  `);
+
+  items[0].value = "First";
+  items[1].value = "Second";
+  items[2].value = "Third";
+  flushJobs();
+  expect(tree).toRenderTo(`
+    First
+    | Second
+    | Third
+    after
+  `);
+
+  items[1].value = "";
+  flushJobs();
+  expect(tree).toRenderTo(`
+    First
+    | Third
+    after
+  `);
+
+  items[1].value = "Second";
+  flushJobs();
+  expect(tree).toRenderTo(`
+    First
+    | Second
+    | Third
+    after
+  `);
 });

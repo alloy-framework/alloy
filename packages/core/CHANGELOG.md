@@ -1,5 +1,41 @@
 # Changelog - @alloy-js/core
 
+## 0.26.0
+
+### Bug Fixes
+
+- [#450](https://github.com/alloy-framework/alloy/pull/450) Recognize callable values in `isRefkeyable` and `isLibrarySymbolReference`. Both predicates required `typeof value === "object"`, so a function carrying the `REFKEYABLE` or `TO_SYMBOL` symbol was rejected even though `Object.hasOwn` works on it. A descriptor can now be both a component and a reference to the symbol it names, which is the shape a generic type from an external library wants — previously `<List>string</List>` worked while a bare `{List}` fell through to the generic function branch and was invoked as a render thunk instead of resolving to the symbol.
+- [#454](https://github.com/alloy-framework/alloy/pull/454) Preserve rendered node identity in multipart list separators so reactive item updates and forward references do not remove subsequent output.
+
+
+## 0.25.0
+
+No changes, version bump only.
+
+## 0.24.1
+
+### Bug Fixes
+
+- [#430](https://github.com/alloy-framework/alloy/pull/430) Fix references to function-local symbols (e.g. parameters) resolving against the wrong scope when emitted from an indented line of a `code` template. Child collection no longer eagerly invokes intrinsic (`indent`/`group`/...) creators, so their refkeys resolve at render time inside the correct scope.
+
+
+## 0.24.0
+
+### Bug Fixes
+
+- [#402](https://github.com/alloy-framework/alloy/pull/402) Honor `insertFinalNewLine` when it is passed to `<Output>`, so root-level formatting options are consistently propagated to source file printing.
+- [#402](https://github.com/alloy-framework/alloy/pull/402) Reduce debugging overhead when debug is off.
+
+### Features
+
+- [#402](https://github.com/alloy-framework/alloy/pull/402) Export the public AlloyNode model from `@alloy-js/core`: node classes, DOM-aligned node type constants, node factory helpers, `Insertable`, and `NodeType`. This enables direct inspection and construction of Alloy render trees where low-level tree access is needed.
+
+### Breaking Changes
+
+- [#402](https://github.com/alloy-framework/alloy/pull/402) Alloy's render tree is now a DOM-like `AlloyNode` tree instead of `RenderedTextTree`. Tree-facing APIs such as `renderTree`, `printTree`, `sourceFilesForTree`, `getDiagnosticsForTree`, and `getContextForNode` now operate on `AlloyNode` instances. The old print-hook APIs (`RenderedTextTree`, `PrintHook`, `createRenderTreeHook`, `printHookTag`, and `isPrintHook`) are removed. `getContextForRenderNode` remains as a deprecated alias for `getContextForNode`.
+- [#402](https://github.com/alloy-framework/alloy/pull/402) `PrintTreeOptions` now contains only formatting options used by production rendering. Test-only scheduler flushing control moved to `RenderTreeOptions`; `printTree` and `getFilesFromTree` accept the combined test helper options where needed.
+
+
 ## 0.23.1
 
 ### Bug Fixes

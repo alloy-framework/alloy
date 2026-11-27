@@ -1,6 +1,6 @@
 {
   "name": "@alloy-js/json",
-  "version": "0.23.0",
+  "version": "0.26.0",
   "description": "",
   "repository": {
     "type": "git",
@@ -21,13 +21,24 @@
   "imports": {
     "#test/*": "./test/*"
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "development": "./dist/dev/src/index.js",
+        "import": "./dist/src/index.js"
+      },
+      "./stc": {
+        "development": "./dist/dev/src/components/stc/index.js",
+        "import": "./dist/src/components/stc/index.js"
+      }
+    }
+  },
   "scripts": {
     "build": "alloy build --with-dev",
     "clean": "rimraf dist/ .temp/",
     "test:watch": "vitest -w",
     "watch": "alloy build --watch",
-    "test": "vitest run",
-    "prepack": "node ../../scripts/strip-dev-exports.js"
+    "test": "vitest run"
   },
   "keywords": [],
   "author": "brian.terlson@microsoft.com",

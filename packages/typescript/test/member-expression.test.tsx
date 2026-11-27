@@ -7,16 +7,17 @@ import {
   StatementList,
 } from "@alloy-js/core";
 import { describe, expect, it } from "vitest";
+
 import { InterfaceMember, ObjectExpression } from "../src/components/index.js";
 import { MemberExpression } from "../src/components/MemberExpression.jsx";
 import { VarDeclaration } from "../src/components/VarDeclaration.jsx";
+import type { ParameterDescriptor } from "../src/index.js";
 import {
   ClassDeclaration,
   ClassField,
   FunctionDeclaration,
   InterfaceDeclaration,
   ObjectProperty,
-  ParameterDescriptor,
   SourceFile,
 } from "../src/index.js";
 import { TestFile } from "./utils.js";
@@ -751,6 +752,29 @@ describe("formatting", () => {
           })
           .foo.partial()
       `);
+    });
+
+    it("keeps dot accesses within a call chain segment on one line", () => {
+      expect(
+        <TestFile>
+          <MemberExpression>
+            <MemberExpression.Part id="schema" />
+            <MemberExpression.Part id="object" />
+            <MemberExpression.Part args />
+            <MemberExpression.Part id="shape" />
+            <MemberExpression.Part id="nested" />
+            <MemberExpression.Part id="partial" />
+            <MemberExpression.Part args />
+          </MemberExpression>
+        </TestFile>,
+      ).toRenderTo(
+        `
+        schema
+          .object()
+          .shape.nested.partial()
+      `,
+        { printWidth: 12 },
+      );
     });
 
     it("handles the first part being a call", () => {

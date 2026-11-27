@@ -1,22 +1,25 @@
-import {
+import type {
   Children,
   MemberResolutionContext,
   MemberResolver,
+  Refkey,
+} from "@alloy-js/core";
+import {
   memo,
   onCleanup,
-  Refkey,
   resolve,
   unresolvedRefkey,
   untrack,
   useContext,
 } from "@alloy-js/core";
+
 import { MemberExpression } from "../components/MemberExpression.jsx";
 import { usePackage } from "../components/PackageDirectory.jsx";
 import { SourceFileContext } from "../components/SourceFile.jsx";
-import { TSOutputScope } from "./scopes.js";
+import type { TSOutputScope } from "./scopes.js";
 import { TSLexicalScope } from "./ts-lexical-scope.js";
 import { TSModuleScope } from "./ts-module-scope.js";
-import { TSOutputSymbol } from "./ts-output-symbol.js";
+import type { TSOutputSymbol } from "./ts-output-symbol.js";
 import { TSPackageScope } from "./ts-package-scope.js";
 
 export interface RefOptions {
@@ -48,9 +51,11 @@ export function ref(
     // * module: target symbol is in a different module
     // * local: target symbol is within the current module
     const targetLocation =
-      pathDown[0] instanceof TSPackageScope ? "package"
-      : pathDown[0] instanceof TSModuleScope ? "module"
-      : "local";
+      pathDown[0] instanceof TSPackageScope
+        ? "package"
+        : pathDown[0] instanceof TSModuleScope
+          ? "module"
+          : "local";
     let localSymbol: TSOutputSymbol | undefined;
 
     if (targetLocation === "package") {

@@ -1,4 +1,6 @@
-import { Children, Output, SymbolCreator } from "@alloy-js/core";
+import type { Children, SymbolCreator } from "@alloy-js/core";
+import { Output } from "@alloy-js/core";
+
 import * as jv from "../src/index.js";
 
 export interface TestPackageProps {

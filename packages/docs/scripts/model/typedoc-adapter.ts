@@ -1,7 +1,8 @@
 /**
  * Adapter that converts TypeDoc JSON reflection data into our documentation model types.
  */
-import { readFileSync } from "node:fs";
+import { ReflectionKind, type JSONOutput } from "typedoc";
+
 import type {
   ApiCallSignature,
   ApiClass,
@@ -31,193 +32,91 @@ import type {
 } from "./types.js";
 import { ExcerptTokenKind, ApiItemKind as Kind } from "./types.js";
 
-// TypeDoc JSON types (subset we use)
-interface TDReflection {
-  id: number;
-  name: string;
-  variant?: string;
-  kind: number;
-  flags: Record<string, boolean>;
-  children?: TDReflection[];
-  groups?: { title: string; children: number[] }[];
-  sources?: { fileName: string; line: number; url?: string }[];
-  signatures?: TDSignature[];
-  type?: TDType;
-  comment?: TDComment;
-  extendedTypes?: TDType[];
-  typeParameters?: TDTypeParam[];
-  defaultValue?: string;
-}
-
-interface TDSignature {
-  id: number;
-  name: string;
-  variant?: string;
-  kind: number;
-  flags: Record<string, boolean>;
-  comment?: TDComment;
-  sources?: { fileName: string; line: number; url?: string }[];
-  parameters?: TDParameter[];
-  typeParameters?: TDTypeParam[];
-  type?: TDType;
-}
-
-interface TDParameter {
-  id: number;
-  name: string;
-  variant?: string;
-  kind: number;
-  flags: Record<string, boolean>;
-  type?: TDType;
-  comment?: TDComment;
-  defaultValue?: string;
-}
-
-interface TDTypeParam {
-  id: number;
-  name: string;
-  variant?: string;
-  kind: number;
-  flags: Record<string, boolean>;
-  type?: TDType;
-  default?: TDType;
-}
-
-interface TDType {
-  type: string;
-  name?: string;
-  value?: string | number | boolean | null;
-  target?: number | { sourceFileName?: string; qualifiedName?: string };
-  typeArguments?: TDType[];
-  types?: TDType[];
-  elementType?: TDType;
-  declaration?: TDReflection;
-  operator?: string;
-  objectType?: TDType;
-  indexType?: TDType;
-  checkType?: TDType;
-  extendsType?: TDType;
-  trueType?: TDType;
-  falseType?: TDType;
-  package?: string;
-  refersToTypeParameter?: boolean;
-  asserts?: boolean;
-  targetType?: TDType;
-  queryType?: TDType;
-  constraint?: TDType;
-  head?: string;
-  tail?: [TDType, string][];
-}
-
-interface TDComment {
-  summary?: TDCommentPart[];
-  blockTags?: { tag: string; content: TDCommentPart[] }[];
-}
-
-interface TDCommentPart {
-  kind: string;
-  text?: string;
-  tag?: string;
-  target?: number | { sourceFileName?: string; qualifiedName?: string };
-  tsLinkText?: string;
-}
-
-// TypeDoc ReflectionKind values
-const TDKind = {
-  Project: 1,
-  Module: 2,
-  Namespace: 4,
-  Enum: 8,
-  EnumMember: 16,
-  Variable: 32,
-  Function: 64,
-  Class: 128,
-  Interface: 256,
-  Constructor: 512,
-  Property: 1024,
-  Method: 2048,
-  CallSignature: 4096,
-  IndexSignature: 8192,
-  ConstructorSignature: 16384,
-  Parameter: 32768,
-  TypeLiteral: 65536,
-  TypeParameter: 131072,
-  Accessor: 262144,
-  GetSignature: 524288,
-  SetSignature: 1048576,
-  TypeAlias: 2097152,
-  Reference: 4194304,
-} as const;
-
 /**
- * Load a TypeDoc JSON file and create our ApiModel.
+ * Convert a serialized TypeDoc ProjectReflection into our ApiModel.
  */
-export function loadTypedocJson(jsonPath: string): ApiModel {
-  const data = JSON.parse(readFileSync(jsonPath, "utf-8")) as TDReflection;
-  return createModel(data);
-}
-
-function createModel(project: TDReflection): ApiModel {
-  // Build a global ID → reflection map for reference resolution
-  const idMap = new Map<number, TDReflection>();
+export function createApiModelFromTypedoc(
+  project: JSONOutput.ProjectReflection,
+): ApiModel {
   const itemMap = new Map<number, ApiItem>();
-  buildIdMap(project, idMap);
-
   const packages = new Map<string, ApiPackage>();
+  const unresolvedLinks: {
+    link: DocLinkTag;
+    rawText: string;
+    pkgName: string;
+  }[] = [];
 
-  // Each child of the project is a package (in packages mode)
   for (const pkgReflection of project.children ?? []) {
-    if (pkgReflection.kind !== TDKind.Module) continue;
-    const pkg = createPackage(pkgReflection, idMap, itemMap);
-    // Strip @alloy-js/ prefix for the key
+    if (pkgReflection.kind !== ReflectionKind.Module) continue;
+    const pkg = createPackage(pkgReflection, itemMap, unresolvedLinks);
     const shortName = pkgReflection.name.replace(/^@alloy-js\//, "");
     packages.set(shortName, pkg);
   }
 
-  const model: ApiModel = {
+  // Resolve TSDoc-style declaration references that TypeDoc left unresolved
+  // (e.g. "@alloy-js/core#(MemberDeclarationContext:variable)" or "(JsonFileContext:variable)").
+  resolveTsDocLinks(unresolvedLinks, packages);
+
+  return {
     packages,
     resolveReference(id: number | undefined): ApiItem | undefined {
       if (id === undefined) return undefined;
       return itemMap.get(id);
     },
   };
-
-  return model;
 }
 
-function buildIdMap(reflection: TDReflection, map: Map<number, TDReflection>) {
-  map.set(reflection.id, reflection);
-  for (const child of reflection.children ?? []) {
-    buildIdMap(child, map);
-  }
-  for (const sig of reflection.signatures ?? []) {
-    map.set(sig.id, sig as unknown as TDReflection);
-    for (const param of sig.parameters ?? []) {
-      map.set(param.id, param as unknown as TDReflection);
-    }
-  }
+interface UnresolvedLink {
+  link: DocLinkTag;
+  rawText: string;
+  pkgName: string;
 }
 
 function createPackage(
-  pkgReflection: TDReflection,
-  idMap: Map<number, TDReflection>,
+  pkgReflection: JSONOutput.DeclarationReflection,
   itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiPackage {
   const pkg: ApiPackage = {
     name: pkgReflection.name,
     displayName: pkgReflection.name,
     members: [],
+    entryPoints: new Map(),
   };
 
-  // A package in TypeDoc's packages mode has module children
-  // The main module is the one with empty name or same name
-  for (const mod of pkgReflection.children ?? []) {
-    if (mod.kind === TDKind.Module || mod.kind === TDKind.Project) {
-      for (const member of mod.children ?? []) {
-        const item = createApiItem(member, pkg, idMap, itemMap);
-        if (item) {
-          pkg.members.push(item);
+  const children = pkgReflection.children ?? [];
+  const subModules = children.filter((c) => c.kind === ReflectionKind.Module);
+
+  if (subModules.length > 0) {
+    // Multi-entrypoint package: main entry point has name "".
+    const mainModule = subModules.find((m) => m.name === "");
+    for (const member of mainModule?.children ?? []) {
+      const item = createApiItem(member, pkg, itemMap, unresolvedLinks);
+      if (item) {
+        pkg.members.push(item);
+      }
+    }
+
+    // Also expose the "@alloy-js/core/testing" entry point.
+    if (pkgReflection.name === "@alloy-js/core") {
+      const testingModule = subModules.find((m) => m.name === "testing");
+      if (testingModule) {
+        const testingItems: ApiItem[] = [];
+        for (const member of testingModule.children ?? []) {
+          const item = createApiItem(member, pkg, itemMap, unresolvedLinks);
+          if (item) {
+            testingItems.push(item);
+          }
         }
+        pkg.entryPoints.set("testing", testingItems);
+      }
+    }
+  } else {
+    // Single-entrypoint package (e.g. @alloy-js/python): exports are direct children.
+    for (const member of children) {
+      const item = createApiItem(member, pkg, itemMap, unresolvedLinks);
+      if (item) {
+        pkg.members.push(item);
       }
     }
   }
@@ -226,31 +125,44 @@ function createPackage(
 }
 
 function createApiItem(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
   itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiItem | undefined {
   let item: ApiItem | undefined;
 
   switch (reflection.kind) {
-    case TDKind.Function:
-      item = createFunction(reflection, pkg, idMap, itemMap);
+    case ReflectionKind.Function:
+      item = createFunction(reflection, pkg, unresolvedLinks);
       break;
-    case TDKind.Variable:
-      item = createVariable(reflection, pkg, idMap, itemMap);
+    case ReflectionKind.Variable:
+      if (
+        reflection.type?.type === "reflection" &&
+        reflection.type.declaration.signatures &&
+        reflection.type.declaration.signatures.length > 0
+      ) {
+        item = createFunctionFromSignatures(
+          reflection,
+          reflection.type.declaration.signatures,
+          pkg,
+          unresolvedLinks,
+        );
+      } else {
+        item = createVariable(reflection, pkg, unresolvedLinks);
+      }
       break;
-    case TDKind.Interface:
-      item = createInterface(reflection, pkg, idMap, itemMap);
+    case ReflectionKind.Interface:
+      item = createInterface(reflection, pkg, itemMap, unresolvedLinks);
       break;
-    case TDKind.TypeAlias:
-      item = createTypeAlias(reflection, pkg, idMap, itemMap);
+    case ReflectionKind.TypeAlias:
+      item = createTypeAlias(reflection, pkg, unresolvedLinks);
       break;
-    case TDKind.Class:
-      item = createClass(reflection, pkg, idMap, itemMap);
+    case ReflectionKind.Class:
+      item = createClass(reflection, pkg, itemMap, unresolvedLinks);
       break;
-    case TDKind.Enum:
-      item = createEnum(reflection, pkg, idMap, itemMap);
+    case ReflectionKind.Enum:
+      item = createEnum(reflection, pkg, unresolvedLinks);
       break;
   }
 
@@ -262,67 +174,86 @@ function createApiItem(
 }
 
 function createFunction(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
-  itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiFunction {
-  const sig = reflection.signatures?.[0];
-  const comment = sig?.comment ?? reflection.comment;
+  return createFunctionFromSignatures(
+    reflection,
+    reflection.signatures ?? [],
+    pkg,
+    unresolvedLinks,
+  );
+}
+
+function createFunctionFromSignatures(
+  reflection: JSONOutput.DeclarationReflection,
+  signatures: JSONOutput.SignatureReflection[],
+  pkg: ApiPackage,
+  unresolvedLinks: UnresolvedLink[],
+): ApiFunction {
+  const firstSig = signatures[0];
+  const comment = firstSig?.comment ?? reflection.comment;
 
   const fn: ApiFunction = {
     kind: Kind.Function,
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment: comment ? convertComment(comment) : undefined,
+    tsdocComment: comment
+      ? convertComment(comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
-    excerpt: createFunctionExcerpt(reflection, idMap),
-    parameters: sig?.parameters?.map((p) => createParameter(p, comment)) ?? [],
+    excerpt: firstSig
+      ? createSignatureExcerpt(reflection.name, firstSig)
+      : emptyExcerpt(),
+    parameters:
+      firstSig?.parameters?.map((p) =>
+        createParameter(p, pkg.name, unresolvedLinks),
+      ) ?? [],
     overloadIndex: 1,
-    returnTypeExcerpt:
-      sig?.type ? typeToExcerpt(sig.type, idMap) : emptyExcerpt(),
+    returnTypeExcerpt: firstSig?.type
+      ? typeToExcerpt(firstSig.type)
+      : emptyExcerpt(),
     getAssociatedPackage: () => pkg,
-    getMergedSiblings: () => {
-      // Collect all overloads
-      return (reflection.signatures ?? []).map((s, i) => {
-        if (i === 0) return fn;
-        return createOverloadFunction(
-          reflection,
-          s,
-          i + 1,
-          pkg,
-          idMap,
-          itemMap,
-        );
-      });
-    },
+    getMergedSiblings: () => overloads,
   };
+
+  const overloads: ApiFunction[] = signatures.map((sig, i) =>
+    i === 0
+      ? fn
+      : createOverloadFunction(reflection, sig, i + 1, pkg, unresolvedLinks),
+  );
+  if (overloads.length === 0) {
+    overloads.push(fn);
+  }
 
   return fn;
 }
 
 function createOverloadFunction(
-  reflection: TDReflection,
-  sig: TDSignature,
+  reflection: JSONOutput.DeclarationReflection,
+  sig: JSONOutput.SignatureReflection,
   index: number,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
-  _itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiFunction {
-  const comment = sig.comment;
   const overload: ApiFunction = {
     kind: Kind.Function,
     id: sig.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment: comment ? convertComment(comment) : undefined,
+    tsdocComment: sig.comment
+      ? convertComment(sig.comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
-    excerpt: createSignatureExcerpt(reflection.name, sig, idMap),
-    parameters: sig.parameters?.map((p) => createParameter(p, comment)) ?? [],
+    excerpt: createSignatureExcerpt(reflection.name, sig),
+    parameters:
+      sig.parameters?.map((p) =>
+        createParameter(p, pkg.name, unresolvedLinks),
+      ) ?? [],
     overloadIndex: index,
-    returnTypeExcerpt:
-      sig.type ? typeToExcerpt(sig.type, idMap) : emptyExcerpt(),
+    returnTypeExcerpt: sig.type ? typeToExcerpt(sig.type) : emptyExcerpt(),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [overload],
   };
@@ -330,128 +261,114 @@ function createOverloadFunction(
 }
 
 function createVariable(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
-  _itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiVariable {
   return {
     kind: Kind.Variable,
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment) : undefined,
+    tsdocComment: reflection.comment
+      ? convertComment(reflection.comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
-    excerpt: createVariableExcerpt(reflection, idMap),
-    variableTypeExcerpt:
-      reflection.type ? typeToExcerpt(reflection.type, idMap) : emptyExcerpt(),
+    excerpt: createVariableExcerpt(reflection),
+    variableTypeExcerpt: reflection.type
+      ? typeToExcerpt(reflection.type)
+      : emptyExcerpt(),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [],
-  } as ApiVariable;
+  };
 }
 
 function createInterface(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
   itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiInterface {
   const iface: ApiInterface = {
     kind: Kind.Interface,
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment) : undefined,
+    tsdocComment: reflection.comment
+      ? convertComment(reflection.comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
     excerpt: emptyExcerpt(),
     members: [],
     extendsTypes: (reflection.extendedTypes ?? []).map((t) => ({
-      excerpt: typeToExcerpt(t, idMap),
+      excerpt: typeToExcerpt(t),
     })),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [iface],
   };
 
   itemMap.set(reflection.id, iface);
-
-  // Create members
-  for (const child of reflection.children ?? []) {
-    const member = createMember(child, pkg, idMap, itemMap);
-    if (member) {
-      iface.members.push(member);
-    }
-  }
-
+  populateMembers(reflection, iface.members, pkg, itemMap, unresolvedLinks);
   return iface;
 }
 
 function createTypeAlias(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
-  _itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiTypeAlias {
   return {
     kind: Kind.TypeAlias,
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment) : undefined,
+    tsdocComment: reflection.comment
+      ? convertComment(reflection.comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
-    excerpt: createTypeAliasExcerpt(reflection, idMap),
-    typeExcerpt:
-      reflection.type ? typeToExcerpt(reflection.type, idMap) : emptyExcerpt(),
+    excerpt: createTypeAliasExcerpt(reflection),
+    typeExcerpt: reflection.type
+      ? typeToExcerpt(reflection.type)
+      : emptyExcerpt(),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [],
-  } as ApiTypeAlias;
+  };
 }
 
 function createClass(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
   itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiClass {
   const cls: ApiClass = {
     kind: Kind.Class,
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment) : undefined,
+    tsdocComment: reflection.comment
+      ? convertComment(reflection.comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
     excerpt: emptyExcerpt(),
     members: [],
-    extendsType:
-      reflection.extendedTypes?.[0] ?
-        { excerpt: typeToExcerpt(reflection.extendedTypes[0], idMap) }
+    extendsType: reflection.extendedTypes?.[0]
+      ? { excerpt: typeToExcerpt(reflection.extendedTypes[0]) }
       : undefined,
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [cls],
   };
 
   itemMap.set(reflection.id, cls);
-
-  for (const child of reflection.children ?? []) {
-    const member = createMember(child, pkg, idMap, itemMap);
-    if (member) {
-      cls.members.push(member);
-    }
-  }
-
+  populateMembers(reflection, cls.members, pkg, itemMap, unresolvedLinks);
   return cls;
 }
 
 function createEnum(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  _idMap: Map<number, TDReflection>,
-  _itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiVariable {
-  // Build a synthetic excerpt showing enum members
   const members = (reflection.children ?? []).map((c) => c.name);
   const enumText = `enum ${reflection.name} {\n  ${members.join(",\n  ")}\n}`;
   const enumExcerpt: Excerpt = {
@@ -465,8 +382,9 @@ function createEnum(
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment) : undefined,
+    tsdocComment: reflection.comment
+      ? convertComment(reflection.comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
     excerpt: enumExcerpt,
     variableTypeExcerpt: emptyExcerpt(),
@@ -475,79 +393,95 @@ function createEnum(
   };
 }
 
-function createMember(
-  reflection: TDReflection,
+function populateMembers(
+  reflection: JSONOutput.DeclarationReflection,
+  target: ApiItem[],
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
   itemMap: Map<number, ApiItem>,
-): ApiItem | undefined {
-  switch (reflection.kind) {
-    case TDKind.Property: {
-      const item = createPropertyMember(reflection, pkg, idMap);
-      if (item) itemMap.set(reflection.id, item);
-      return item;
+  unresolvedLinks: UnresolvedLink[],
+): void {
+  for (const child of reflection.children ?? []) {
+    const member = createMember(child, pkg, itemMap, unresolvedLinks);
+    if (member) {
+      target.push(member);
     }
-    case TDKind.Method: {
-      const item = createMethodMember(reflection, pkg, idMap);
-      if (item) itemMap.set(reflection.id, item);
-      return item;
+  }
+
+  for (const sig of reflection.signatures ?? []) {
+    if (sig.kind === ReflectionKind.CallSignature) {
+      const item = createCallSignatureMember(sig, pkg, unresolvedLinks);
+      itemMap.set(sig.id, item);
+      target.push(item);
     }
-    case TDKind.Constructor: {
-      const item = createConstructorMember(reflection, pkg, idMap);
-      if (item) itemMap.set(reflection.id, item);
-      return item;
-    }
-    case TDKind.Accessor: {
-      // Treat accessors as properties
-      const item = createAccessorMember(reflection, pkg, idMap);
-      if (item) itemMap.set(reflection.id, item);
-      return item;
-    }
-    case TDKind.IndexSignature:
-    case 8192: {
-      // Index signature at member level
-      const item = createIndexSignatureMember(reflection, pkg, idMap);
-      if (item) itemMap.set(reflection.id, item);
-      return item;
-    }
-    case TDKind.CallSignature:
-    case 4096: {
-      const item = createCallSignatureMember(reflection, pkg, idMap);
-      if (item) itemMap.set(reflection.id, item);
-      return item;
-    }
-    default:
-      return undefined;
+  }
+
+  for (const indexSig of reflection.indexSignatures ?? []) {
+    const item = createIndexSignatureMember(indexSig, pkg, unresolvedLinks);
+    itemMap.set(indexSig.id, item);
+    target.push(item);
   }
 }
 
-function createPropertyMember(
-  reflection: TDReflection,
+function createMember(
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
+  itemMap: Map<number, ApiItem>,
+  unresolvedLinks: UnresolvedLink[],
+): ApiItem | undefined {
+  let item: ApiItem | undefined;
+
+  switch (reflection.kind) {
+    case ReflectionKind.Property:
+      item = createPropertyMember(reflection, pkg, unresolvedLinks);
+      break;
+    case ReflectionKind.Method:
+      item = createMethodMember(reflection, pkg, unresolvedLinks);
+      break;
+    case ReflectionKind.Constructor:
+      item = createConstructorMember(reflection, pkg, unresolvedLinks);
+      break;
+    case ReflectionKind.Accessor:
+      item = createAccessorMember(reflection, pkg, unresolvedLinks);
+      break;
+  }
+
+  if (item) {
+    itemMap.set(reflection.id, item);
+  }
+
+  return item;
+}
+
+function createPropertyMember(
+  reflection: JSONOutput.DeclarationReflection,
+  pkg: ApiPackage,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiPropertySignature {
   return {
     kind: Kind.PropertySignature,
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    isOptional: !!reflection.flags.isOptional,
-    isProtected: !!reflection.flags.isProtected,
-    propertyTypeExcerpt:
-      reflection.type ? typeToExcerpt(reflection.type, idMap) : emptyExcerpt(),
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment) : undefined,
+    isOptional: Boolean(reflection.flags.isOptional),
+    isProtected: Boolean(reflection.flags.isProtected),
+    isInherited: Boolean(reflection.inheritedFrom),
+    propertyTypeExcerpt: reflection.type
+      ? typeToExcerpt(reflection.type)
+      : emptyExcerpt(),
+    tsdocComment: reflection.comment
+      ? convertComment(reflection.comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
     excerpt: emptyExcerpt(),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [],
-  } as ApiPropertySignature;
+  };
 }
 
 function createMethodMember(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiMethod {
   const sig = reflection.signatures?.[0];
   const comment = sig?.comment ?? reflection.comment;
@@ -556,22 +490,27 @@ function createMethodMember(
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    isProtected: !!reflection.flags.isProtected,
-    parameters: sig?.parameters?.map((p) => createParameter(p, comment)) ?? [],
-    returnTypeExcerpt:
-      sig?.type ? typeToExcerpt(sig.type, idMap) : emptyExcerpt(),
-    tsdocComment: comment ? convertComment(comment) : undefined,
+    isProtected: Boolean(reflection.flags.isProtected),
+    isInherited: Boolean(reflection.inheritedFrom),
+    parameters:
+      sig?.parameters?.map((p) =>
+        createParameter(p, pkg.name, unresolvedLinks),
+      ) ?? [],
+    returnTypeExcerpt: sig?.type ? typeToExcerpt(sig.type) : emptyExcerpt(),
+    tsdocComment: comment
+      ? convertComment(comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
     excerpt: emptyExcerpt(),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [],
-  } as ApiMethod;
+  };
 }
 
 function createConstructorMember(
-  reflection: TDReflection,
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
+  unresolvedLinks: UnresolvedLink[],
 ): ApiConstructor {
   const sig = reflection.signatures?.[0];
   const comment = sig?.comment ?? reflection.comment;
@@ -580,118 +519,141 @@ function createConstructorMember(
     id: reflection.id,
     displayName: "constructor",
     name: "constructor",
-    parameters: sig?.parameters?.map((p) => createParameter(p, comment)) ?? [],
-    tsdocComment: comment ? convertComment(comment) : undefined,
-    fileUrlPath: getFileUrlPath(reflection),
-    excerpt: emptyExcerpt(),
-    getAssociatedPackage: () => pkg,
-    getMergedSiblings: () => [],
-  } as ApiConstructor;
-}
-
-function createAccessorMember(
-  reflection: TDReflection,
-  pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
-): ApiPropertySignature {
-  // Get the getter signature's return type
-  const getSig = reflection.signatures?.find(
-    (s) => s.kind === TDKind.GetSignature,
-  );
-  const type = getSig?.type ?? reflection.type;
-  return {
-    kind: Kind.PropertySignature,
-    id: reflection.id,
-    displayName: reflection.name,
-    name: reflection.name,
-    isOptional: !!reflection.flags.isOptional,
-    isProtected: !!reflection.flags.isProtected,
-    propertyTypeExcerpt: type ? typeToExcerpt(type, idMap) : emptyExcerpt(),
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment)
-      : getSig?.comment ? convertComment(getSig.comment)
+    isInherited: Boolean(reflection.inheritedFrom),
+    parameters:
+      sig?.parameters?.map((p) =>
+        createParameter(p, pkg.name, unresolvedLinks),
+      ) ?? [],
+    tsdocComment: comment
+      ? convertComment(comment, pkg.name, unresolvedLinks)
       : undefined,
     fileUrlPath: getFileUrlPath(reflection),
     excerpt: emptyExcerpt(),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [],
-  } as ApiPropertySignature;
+  };
 }
 
-function createIndexSignatureMember(
-  reflection: TDReflection,
+function createAccessorMember(
+  reflection: JSONOutput.DeclarationReflection,
   pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
-): ApiIndexSignature {
+  unresolvedLinks: UnresolvedLink[],
+): ApiPropertySignature {
+  const getSig = reflection.getSignature;
+  const setSig = reflection.setSignature;
+  const type = getSig?.type ?? setSig?.parameters?.[0]?.type ?? reflection.type;
+  const comment = reflection.comment ?? getSig?.comment ?? setSig?.comment;
+
   return {
-    kind: Kind.IndexSignature,
+    kind: Kind.PropertySignature,
     id: reflection.id,
     displayName: reflection.name,
     name: reflection.name,
-    tsdocComment:
-      reflection.comment ? convertComment(reflection.comment) : undefined,
-    fileUrlPath: getFileUrlPath(reflection),
-    excerpt: emptyExcerpt(), // TODO: render index signature excerpt
-    getAssociatedPackage: () => pkg,
-    getMergedSiblings: () => [],
-  } as ApiIndexSignature;
-}
-
-function createCallSignatureMember(
-  reflection: TDReflection,
-  pkg: ApiPackage,
-  idMap: Map<number, TDReflection>,
-): ApiCallSignature {
-  const sig =
-    reflection.kind === TDKind.CallSignature ?
-      (reflection as unknown as TDSignature)
-    : reflection.signatures?.[0];
-  return {
-    kind: Kind.CallSignature,
-    id: reflection.id,
-    displayName: reflection.name,
-    name: reflection.name,
-    parameters:
-      sig?.parameters?.map((p) => createParameter(p, sig.comment)) ?? [],
-    returnTypeExcerpt:
-      sig?.type ? typeToExcerpt(sig.type, idMap) : emptyExcerpt(),
-    tsdocComment: sig?.comment ? convertComment(sig.comment) : undefined,
+    isOptional: Boolean(reflection.flags.isOptional),
+    isProtected: Boolean(reflection.flags.isProtected),
+    isInherited: Boolean(reflection.inheritedFrom),
+    propertyTypeExcerpt: type ? typeToExcerpt(type) : emptyExcerpt(),
+    tsdocComment: comment
+      ? convertComment(comment, pkg.name, unresolvedLinks)
+      : undefined,
     fileUrlPath: getFileUrlPath(reflection),
     excerpt: emptyExcerpt(),
     getAssociatedPackage: () => pkg,
     getMergedSiblings: () => [],
-  } as ApiCallSignature;
+  };
+}
+
+function createIndexSignatureMember(
+  sig: JSONOutput.SignatureReflection,
+  pkg: ApiPackage,
+  unresolvedLinks: UnresolvedLink[],
+): ApiIndexSignature {
+  const tokens: ExcerptToken[] = [];
+  pushContent(tokens, "[");
+  (sig.parameters ?? []).forEach((p, i) => {
+    if (i > 0) pushContent(tokens, ", ");
+    pushContent(tokens, `${p.name}: `);
+    if (p.type) renderType(p.type, tokens);
+    else pushContent(tokens, "any");
+  });
+  pushContent(tokens, "]: ");
+  if (sig.type) renderType(sig.type, tokens);
+  else pushContent(tokens, "any");
+  const text = tokens.map((t) => t.text).join("");
+
+  return {
+    kind: Kind.IndexSignature,
+    id: sig.id,
+    displayName: sig.name,
+    name: sig.name,
+    isInherited: Boolean(sig.inheritedFrom),
+    tsdocComment: sig.comment
+      ? convertComment(sig.comment, pkg.name, unresolvedLinks)
+      : undefined,
+    fileUrlPath: sig.sources?.[0]?.fileName,
+    excerpt: { text, spannedTokens: tokens, tokens },
+    getAssociatedPackage: () => pkg,
+    getMergedSiblings: () => [],
+  };
+}
+
+function createCallSignatureMember(
+  sig: JSONOutput.SignatureReflection,
+  pkg: ApiPackage,
+  unresolvedLinks: UnresolvedLink[],
+): ApiCallSignature {
+  return {
+    kind: Kind.CallSignature,
+    id: sig.id,
+    displayName: sig.name,
+    name: sig.name,
+    isInherited: Boolean(sig.inheritedFrom),
+    parameters:
+      sig.parameters?.map((p) =>
+        createParameter(p, pkg.name, unresolvedLinks),
+      ) ?? [],
+    returnTypeExcerpt: sig.type ? typeToExcerpt(sig.type) : emptyExcerpt(),
+    tsdocComment: sig.comment
+      ? convertComment(sig.comment, pkg.name, unresolvedLinks)
+      : undefined,
+    fileUrlPath: sig.sources?.[0]?.fileName,
+    excerpt: emptyExcerpt(),
+    getAssociatedPackage: () => pkg,
+    getMergedSiblings: () => [],
+  };
 }
 
 // --- Parameter ---
 
 function createParameter(
-  param: TDParameter,
-  parentComment?: TDComment,
+  param: JSONOutput.ParameterReflection,
+  pkgName: string,
+  unresolvedLinks: UnresolvedLink[],
 ): Parameter {
-  const paramBlock = findParamBlock(param.name, parentComment);
+  const tsdocParamBlock: DocBlock | undefined = param.comment?.summary
+    ? {
+        kind: "Block",
+        blockTag: { tagName: "@param", tagNameWithUpperCase: "@PARAM" },
+        content: {
+          kind: "Section",
+          nodes: convertCommentParts(
+            param.comment.summary,
+            pkgName,
+            unresolvedLinks,
+          ),
+        },
+      }
+    : undefined;
+
   return {
     name: param.name,
-    isOptional: !!param.flags.isOptional || param.defaultValue !== undefined,
-    parameterTypeExcerpt:
-      param.type ? typeToExcerpt(param.type, new Map()) : emptyExcerpt(),
-    tsdocParamBlock: paramBlock,
-  };
-}
-
-function findParamBlock(
-  paramName: string,
-  comment?: TDComment,
-): DocBlock | undefined {
-  if (!comment?.blockTags) return undefined;
-  const tag = comment.blockTags.find(
-    (bt) => bt.tag === "@param" && bt.content?.[0]?.text?.startsWith(paramName),
-  );
-  if (!tag) return undefined;
-  return {
-    kind: "Block",
-    blockTag: { tagName: "@param", tagNameWithUpperCase: "@PARAM" },
-    content: { kind: "Section", nodes: convertCommentParts(tag.content) },
+    isOptional:
+      Boolean(param.flags.isOptional) || param.defaultValue !== undefined,
+    isRest: Boolean(param.flags.isRest),
+    parameterTypeExcerpt: param.type
+      ? typeToExcerpt(param.type)
+      : emptyExcerpt(),
+    tsdocParamBlock,
   };
 }
 
@@ -701,32 +663,30 @@ function emptyExcerpt(): Excerpt {
   return { text: "", spannedTokens: [], tokens: [] };
 }
 
-function typeToExcerpt(
-  type: TDType,
-  idMap: Map<number, TDReflection>,
-): Excerpt {
+function typeToExcerpt(type: JSONOutput.SomeType): Excerpt {
   const tokens: ExcerptToken[] = [];
-  renderType(type, tokens, idMap);
+  renderType(type, tokens);
   const text = tokens.map((t) => t.text).join("");
   return { text, spannedTokens: tokens, tokens };
 }
 
-function renderType(
-  type: TDType,
-  tokens: ExcerptToken[],
-  idMap: Map<number, TDReflection>,
-): void {
+function renderType(type: JSONOutput.SomeType, tokens: ExcerptToken[]): void {
   switch (type.type) {
     case "intrinsic":
     case "unknown":
-      pushContent(tokens, type.name ?? "unknown");
+      pushContent(tokens, type.name);
       break;
 
     case "literal":
       if (type.value === null) {
         pushContent(tokens, "null");
       } else if (typeof type.value === "string") {
-        pushContent(tokens, `"${type.value}"`);
+        pushContent(tokens, JSON.stringify(type.value));
+      } else if (typeof type.value === "object") {
+        pushContent(
+          tokens,
+          `${type.value.negative ? "-" : ""}${type.value.value}n`,
+        );
       } else {
         pushContent(tokens, String(type.value));
       }
@@ -736,21 +696,21 @@ function renderType(
       const targetId =
         typeof type.target === "number" ? type.target : undefined;
       if (type.refersToTypeParameter) {
-        pushContent(tokens, type.name ?? "unknown");
+        pushContent(tokens, type.name);
       } else if (targetId !== undefined) {
         tokens.push({
           kind: ExcerptTokenKind.Reference,
-          text: type.name ?? "unknown",
+          text: type.name,
           referenceId: targetId,
         });
       } else {
-        pushContent(tokens, type.name ?? "unknown");
+        pushContent(tokens, type.name);
       }
       if (type.typeArguments && type.typeArguments.length > 0) {
         pushContent(tokens, "<");
         type.typeArguments.forEach((ta, i) => {
           if (i > 0) pushContent(tokens, ", ");
-          renderType(ta, tokens, idMap);
+          renderType(ta, tokens);
         });
         pushContent(tokens, ">");
       }
@@ -758,68 +718,86 @@ function renderType(
     }
 
     case "union":
-      (type.types ?? []).forEach((t, i) => {
+      type.types.forEach((t, i) => {
         if (i > 0) pushContent(tokens, " | ");
-        renderType(t, tokens, idMap);
+        renderType(t, tokens);
       });
       break;
 
     case "intersection":
-      (type.types ?? []).forEach((t, i) => {
+      type.types.forEach((t, i) => {
         if (i > 0) pushContent(tokens, " & ");
-        renderType(t, tokens, idMap);
+        renderType(t, tokens);
       });
       break;
 
-    case "array":
-      if (type.elementType) {
-        const needsParens =
-          type.elementType.type === "union" ||
-          type.elementType.type === "intersection";
-        if (needsParens) pushContent(tokens, "(");
-        renderType(type.elementType, tokens, idMap);
-        if (needsParens) pushContent(tokens, ")");
-      }
+    case "array": {
+      const el = type.elementType;
+      const needsParens =
+        el.type === "union" ||
+        el.type === "intersection" ||
+        (el.type === "reflection" &&
+          Boolean(el.declaration.signatures?.length));
+      if (needsParens) pushContent(tokens, "(");
+      renderType(el, tokens);
+      if (needsParens) pushContent(tokens, ")");
       pushContent(tokens, "[]");
       break;
+    }
 
     case "tuple":
       pushContent(tokens, "[");
-      (type.types ?? []).forEach((t, i) => {
+      (type.elements ?? []).forEach((t, i) => {
         if (i > 0) pushContent(tokens, ", ");
-        renderType(t, tokens, idMap);
+        renderType(t, tokens);
       });
       pushContent(tokens, "]");
       break;
 
     case "reflection": {
-      // Inline type literal or function type
       const decl = type.declaration;
-      if (decl?.signatures && decl.signatures.length > 0) {
-        // Function type
+      if (decl.signatures && decl.signatures.length > 0) {
         const sig = decl.signatures[0];
+        renderTypeParameters(sig.typeParameters, tokens);
         pushContent(tokens, "(");
-        (sig.parameters ?? []).forEach((p, i) => {
-          if (i > 0) pushContent(tokens, ", ");
-          pushContent(tokens, `${p.name}: `);
-          if (p.type) renderType(p.type, tokens, idMap);
-          else pushContent(tokens, "any");
-        });
+        renderParameters(sig.parameters, tokens);
         pushContent(tokens, ") => ");
-        if (sig.type) renderType(sig.type, tokens, idMap);
+        if (sig.type) renderType(sig.type, tokens);
         else pushContent(tokens, "void");
-      } else if (decl?.children && decl.children.length > 0) {
-        // Object literal
+      } else if (
+        (decl.children && decl.children.length > 0) ||
+        (decl.indexSignatures && decl.indexSignatures.length > 0)
+      ) {
         pushContent(tokens, "{ ");
-        decl.children.forEach((child, i) => {
-          if (i > 0) pushContent(tokens, "; ");
+        let count = 0;
+        for (const indexSig of decl.indexSignatures ?? []) {
+          if (count++ > 0) pushContent(tokens, "; ");
+          pushContent(tokens, "[");
+          renderParameters(indexSig.parameters, tokens);
+          pushContent(tokens, "]: ");
+          if (indexSig.type) renderType(indexSig.type, tokens);
+          else pushContent(tokens, "any");
+        }
+        for (const child of decl.children ?? []) {
+          if (count++ > 0) pushContent(tokens, "; ");
           pushContent(
             tokens,
-            `${child.name}${child.flags.isOptional ? "?" : ""}: `,
+            `${child.name}${child.flags.isOptional ? "?" : ""}`,
           );
-          if (child.type) renderType(child.type, tokens, idMap);
-          else pushContent(tokens, "any");
-        });
+          if (child.signatures && child.signatures.length > 0) {
+            const sig = child.signatures[0];
+            renderTypeParameters(sig.typeParameters, tokens);
+            pushContent(tokens, "(");
+            renderParameters(sig.parameters, tokens);
+            pushContent(tokens, "): ");
+            if (sig.type) renderType(sig.type, tokens);
+            else pushContent(tokens, "void");
+          } else {
+            pushContent(tokens, ": ");
+            if (child.type) renderType(child.type, tokens);
+            else pushContent(tokens, "any");
+          }
+        }
         pushContent(tokens, " }");
       } else {
         pushContent(tokens, "{}");
@@ -828,56 +806,65 @@ function renderType(
     }
 
     case "indexedAccess":
-      if (type.objectType) renderType(type.objectType, tokens, idMap);
+      renderType(type.objectType, tokens);
       pushContent(tokens, "[");
-      if (type.indexType) renderType(type.indexType, tokens, idMap);
+      renderType(type.indexType, tokens);
       pushContent(tokens, "]");
       break;
 
     case "conditional":
-      if (type.checkType) renderType(type.checkType, tokens, idMap);
+      renderType(type.checkType, tokens);
       pushContent(tokens, " extends ");
-      if (type.extendsType) renderType(type.extendsType, tokens, idMap);
+      renderType(type.extendsType, tokens);
       pushContent(tokens, " ? ");
-      if (type.trueType) renderType(type.trueType, tokens, idMap);
+      renderType(type.trueType, tokens);
       pushContent(tokens, " : ");
-      if (type.falseType) renderType(type.falseType, tokens, idMap);
+      renderType(type.falseType, tokens);
       break;
 
     case "mapped":
-      pushContent(tokens, "{ [key: string]: ");
-      if (type.types?.[0]) renderType(type.types[0], tokens, idMap);
-      else pushContent(tokens, "any");
+      pushContent(tokens, "{ ");
+      if (type.readonlyModifier === "+") pushContent(tokens, "readonly ");
+      else if (type.readonlyModifier === "-") pushContent(tokens, "-readonly ");
+      pushContent(tokens, `[${type.parameter} in `);
+      renderType(type.parameterType, tokens);
+      if (type.nameType) {
+        pushContent(tokens, " as ");
+        renderType(type.nameType, tokens);
+      }
+      pushContent(tokens, "]");
+      if (type.optionalModifier === "+") pushContent(tokens, "?");
+      else if (type.optionalModifier === "-") pushContent(tokens, "-?");
+      pushContent(tokens, ": ");
+      renderType(type.templateType, tokens);
       pushContent(tokens, " }");
       break;
 
     case "typeOperator":
-      pushContent(tokens, `${type.operator ?? "keyof"} `);
-      if (type.target && typeof type.target !== "number") {
-        pushContent(tokens, "unknown");
-      } else if (type.targetType) {
-        renderType(type.targetType, tokens, idMap);
-      }
+      pushContent(tokens, `${type.operator} `);
+      renderType(type.target, tokens);
       break;
 
     case "query":
       pushContent(tokens, "typeof ");
-      if (type.queryType) {
-        renderType(type.queryType, tokens, idMap);
-      }
+      renderType(type.queryType, tokens);
       break;
 
     case "predicate":
-      pushContent(tokens, `${type.name ?? "value"} is `);
-      if (type.targetType) renderType(type.targetType, tokens, idMap);
+      if (type.asserts) pushContent(tokens, "asserts ");
+      pushContent(tokens, type.name);
+      if (type.targetType) {
+        pushContent(tokens, " is ");
+        renderType(type.targetType, tokens);
+      }
       break;
 
     case "templateLiteral":
       pushContent(tokens, "`");
-      pushContent(tokens, type.head ?? "");
-      for (const [tailType, tailText] of type.tail ?? []) {
+      pushContent(tokens, type.head);
+      for (const [tailType, tailText] of type.tail) {
         pushContent(tokens, "${");
-        renderType(tailType, tokens, idMap);
+        renderType(tailType, tokens);
         pushContent(tokens, "}");
         pushContent(tokens, tailText);
       }
@@ -886,23 +873,65 @@ function renderType(
 
     case "rest":
       pushContent(tokens, "...");
-      if (type.elementType) renderType(type.elementType, tokens, idMap);
+      renderType(type.elementType, tokens);
       break;
 
     case "optional":
-      if (type.elementType) renderType(type.elementType, tokens, idMap);
+      renderType(type.elementType, tokens);
       pushContent(tokens, "?");
       break;
 
     case "namedTupleMember":
-      pushContent(tokens, `${type.name}: `);
-      if (type.elementType) renderType(type.elementType, tokens, idMap);
+      pushContent(tokens, `${type.name}${type.isOptional ? "?" : ""}: `);
+      renderType(type.element, tokens);
       break;
 
-    default:
-      pushContent(tokens, type.name ?? "unknown");
+    case "inferred":
+      pushContent(tokens, `infer ${type.name}`);
+      if (type.constraint) {
+        pushContent(tokens, " extends ");
+        renderType(type.constraint, tokens);
+      }
       break;
   }
+}
+
+function renderTypeParameters(
+  typeParameters: JSONOutput.TypeParameterReflection[] | undefined,
+  tokens: ExcerptToken[],
+): void {
+  if (!typeParameters || typeParameters.length === 0) return;
+  pushContent(tokens, "<");
+  typeParameters.forEach((tp, i) => {
+    if (i > 0) pushContent(tokens, ", ");
+    pushContent(tokens, tp.name);
+    if (tp.type) {
+      pushContent(tokens, " extends ");
+      renderType(tp.type, tokens);
+    }
+    if (tp.default) {
+      pushContent(tokens, " = ");
+      renderType(tp.default, tokens);
+    }
+  });
+  pushContent(tokens, ">");
+}
+
+function renderParameters(
+  parameters: JSONOutput.ParameterReflection[] | undefined,
+  tokens: ExcerptToken[],
+): void {
+  (parameters ?? []).forEach((p, i) => {
+    if (i > 0) pushContent(tokens, ", ");
+    if (p.flags.isRest) pushContent(tokens, "...");
+    pushContent(tokens, p.name);
+    if (p.flags.isOptional || p.defaultValue !== undefined) {
+      pushContent(tokens, "?");
+    }
+    pushContent(tokens, ": ");
+    if (p.type) renderType(p.type, tokens);
+    else pushContent(tokens, "any");
+  });
 }
 
 function pushContent(tokens: ExcerptToken[], text: string) {
@@ -914,90 +943,64 @@ function pushContent(tokens: ExcerptToken[], text: string) {
   }
 }
 
-// --- Function excerpt (full signature text) ---
-
-function createFunctionExcerpt(
-  reflection: TDReflection,
-  idMap: Map<number, TDReflection>,
-): Excerpt {
-  const sig = reflection.signatures?.[0];
-  if (!sig) return emptyExcerpt();
-  return createSignatureExcerpt(reflection.name, sig, idMap);
-}
+// --- Declaration excerpts ---
 
 function createSignatureExcerpt(
   name: string,
-  sig: TDSignature,
-  idMap: Map<number, TDReflection>,
+  sig: JSONOutput.SignatureReflection,
 ): Excerpt {
   const tokens: ExcerptToken[] = [];
   pushContent(tokens, `function ${name}`);
-
-  // Type parameters
-  if (sig.typeParameters && sig.typeParameters.length > 0) {
-    pushContent(tokens, "<");
-    sig.typeParameters.forEach((tp, i) => {
-      if (i > 0) pushContent(tokens, ", ");
-      pushContent(tokens, tp.name);
-      if (tp.type) {
-        pushContent(tokens, " extends ");
-        renderType(tp.type, tokens, idMap);
-      }
-    });
-    pushContent(tokens, ">");
-  }
-
-  // Parameters
+  renderTypeParameters(sig.typeParameters, tokens);
   pushContent(tokens, "(");
-  (sig.parameters ?? []).forEach((p, i) => {
-    if (i > 0) pushContent(tokens, ", ");
-    pushContent(tokens, p.name);
-    if (p.flags.isOptional) pushContent(tokens, "?");
-    pushContent(tokens, ": ");
-    if (p.type) renderType(p.type, tokens, idMap);
-    else pushContent(tokens, "any");
-  });
-  pushContent(tokens, ")");
-
-  // Return type
-  pushContent(tokens, ": ");
-  if (sig.type) renderType(sig.type, tokens, idMap);
+  renderParameters(sig.parameters, tokens);
+  pushContent(tokens, "): ");
+  if (sig.type) renderType(sig.type, tokens);
   else pushContent(tokens, "void");
+  pushContent(tokens, ";");
 
   const text = tokens.map((t) => t.text).join("");
   return { text, spannedTokens: tokens, tokens };
 }
 
 function createVariableExcerpt(
-  reflection: TDReflection,
-  idMap: Map<number, TDReflection>,
+  reflection: JSONOutput.DeclarationReflection,
 ): Excerpt {
   const tokens: ExcerptToken[] = [];
   pushContent(tokens, `const ${reflection.name}: `);
-  if (reflection.type) renderType(reflection.type, tokens, idMap);
+  if (reflection.type) renderType(reflection.type, tokens);
   else pushContent(tokens, "unknown");
+  pushContent(tokens, ";");
   const text = tokens.map((t) => t.text).join("");
   return { text, spannedTokens: tokens, tokens };
 }
 
 function createTypeAliasExcerpt(
-  reflection: TDReflection,
-  idMap: Map<number, TDReflection>,
+  reflection: JSONOutput.DeclarationReflection,
 ): Excerpt {
   const tokens: ExcerptToken[] = [];
-  pushContent(tokens, `type ${reflection.name} = `);
-  if (reflection.type) renderType(reflection.type, tokens, idMap);
+  pushContent(tokens, `type ${reflection.name}`);
+  renderTypeParameters(reflection.typeParameters, tokens);
+  pushContent(tokens, " = ");
+  if (reflection.type) renderType(reflection.type, tokens);
   else pushContent(tokens, "unknown");
+  pushContent(tokens, ";");
   const text = tokens.map((t) => t.text).join("");
   return { text, spannedTokens: tokens, tokens };
 }
 
 // --- Comment conversion ---
 
-function convertComment(comment: TDComment): DocComment {
-  const summarySection: DocSection | undefined =
-    comment.summary ?
-      { kind: "Section", nodes: convertCommentParts(comment.summary) }
+function convertComment(
+  comment: JSONOutput.Comment,
+  pkgName: string,
+  unresolvedLinks: UnresolvedLink[],
+): DocComment {
+  const summarySection: DocSection | undefined = comment.summary
+    ? {
+        kind: "Section",
+        nodes: convertCommentParts(comment.summary, pkgName, unresolvedLinks),
+      }
     : undefined;
 
   let remarksBlock: DocBlock | undefined;
@@ -1006,9 +1009,24 @@ function convertComment(comment: TDComment): DocComment {
   const customBlocks: DocBlock[] = [];
 
   for (const tag of comment.blockTags ?? []) {
+    if (tag.tag === "@see") {
+      // TypeDoc merges consecutive @see tags into one block separated by " - " bullets.
+      for (const itemParts of splitSeeParts(tag.content)) {
+        seeBlocks.push({
+          kind: "Block",
+          blockTag: { tagName: "@see", tagNameWithUpperCase: "@SEE" },
+          content: {
+            kind: "Section",
+            nodes: convertCommentParts(itemParts, pkgName, unresolvedLinks),
+          },
+        });
+      }
+      continue;
+    }
+
     const content: DocSection = {
       kind: "Section",
-      nodes: convertCommentParts(tag.content),
+      nodes: convertCommentParts(tag.content, pkgName, unresolvedLinks),
     };
     const block: DocBlock = {
       kind: "Block",
@@ -1026,12 +1044,6 @@ function convertComment(comment: TDComment): DocComment {
       case "@returns":
         returnsBlock = block;
         break;
-      case "@see":
-        seeBlocks.push(block);
-        break;
-      case "@example":
-        customBlocks.push(block);
-        break;
       default:
         customBlocks.push(block);
         break;
@@ -1048,40 +1060,91 @@ function convertComment(comment: TDComment): DocComment {
   };
 }
 
-function convertCommentParts(parts: TDCommentPart[]): DocNode[] {
+/**
+ * TypeDoc merges multiple `@see` tags into a single block with ` - ` bullet prefixes.
+ * Split them back into individual `@see` entries.
+ */
+function splitSeeParts(
+  parts: JSONOutput.CommentDisplayPart[],
+): JSONOutput.CommentDisplayPart[][] {
+  const isMerged =
+    parts.length > 0 &&
+    parts[0].kind === "text" &&
+    /^\s*-\s+/.test(parts[0].text);
+  if (!isMerged) {
+    return [parts];
+  }
+
+  const items: JSONOutput.CommentDisplayPart[][] = [];
+  let current: JSONOutput.CommentDisplayPart[] = [];
+
+  for (const part of parts) {
+    if (part.kind === "text") {
+      const segments = part.text.split(/(?:^|\n)\s*-\s+/);
+      segments.forEach((seg, i) => {
+        if (i > 0) {
+          if (current.length > 0) {
+            items.push(current);
+            current = [];
+          }
+        }
+        if (seg.trim() !== "") {
+          current.push({ kind: "text", text: seg });
+        }
+      });
+    } else {
+      current.push(part);
+    }
+  }
+
+  if (current.length > 0) {
+    items.push(current);
+  }
+
+  return items.length > 0 ? items : [parts];
+}
+
+function convertCommentParts(
+  parts: JSONOutput.CommentDisplayPart[],
+  pkgName: string,
+  unresolvedLinks: UnresolvedLink[],
+): DocNode[] {
   const nodes: DocNode[] = [];
-  const paragraph: DocParagraph = { kind: "Paragraph", nodes: [] };
+  let currentParagraph: DocNode[] = [];
+
+  const flushParagraph = () => {
+    if (currentParagraph.length > 0) {
+      nodes.push({
+        kind: "Paragraph",
+        nodes: currentParagraph,
+      } as DocParagraph);
+      currentParagraph = [];
+    }
+  };
 
   for (const part of parts) {
     switch (part.kind) {
       case "text": {
-        // Split on double newlines for paragraph breaks
-        const text = part.text ?? "";
-        const segments = text.split(/\n\n/);
+        const segments = part.text.split(/\n\n/);
         segments.forEach((seg, i) => {
           if (i > 0) {
-            // Close current paragraph, start new one
-            if (paragraph.nodes.length > 0) {
-              nodes.push({ ...paragraph });
-              paragraph.nodes = [];
-            }
+            flushParagraph();
           }
           if (seg.includes("\n")) {
-            // Handle single newlines as soft breaks
             const lines = seg.split("\n");
             lines.forEach((line, j) => {
               if (j > 0) {
-                paragraph.nodes.push({ kind: "SoftBreak" } as DocNode);
+                currentParagraph.push({ kind: "SoftBreak" });
               }
               if (line) {
-                paragraph.nodes.push({
+                currentParagraph.push({
                   kind: "PlainText",
                   text: line,
                 } as DocPlainText);
               }
             });
           } else if (seg) {
-            paragraph.nodes.push({
+            currentParagraph.push({
               kind: "PlainText",
               text: seg,
             } as DocPlainText);
@@ -1089,74 +1152,113 @@ function convertCommentParts(parts: TDCommentPart[]): DocNode[] {
         });
         break;
       }
+
       case "code": {
-        const text = part.text ?? "";
+        const text = part.text;
         if (text.startsWith("```")) {
-          // Fenced code block
-          const match = text.match(/^```(\w*)\n([\s\S]*?)```$/);
+          const match = text.match(/^```([^\n]*)\n([\s\S]*?)```$/);
           if (match) {
-            // Push current paragraph first
-            if (paragraph.nodes.length > 0) {
-              nodes.push({ ...paragraph });
-              paragraph.nodes = [];
-            }
+            flushParagraph();
             nodes.push({
               kind: "FencedCode",
-              language: match[1] || "ts",
+              language: match[1].trim() || "ts",
               code: match[2],
             } as DocFencedCode);
           } else {
-            paragraph.nodes.push({
+            currentParagraph.push({
               kind: "CodeSpan",
               code: text.slice(3, -3),
             } as DocCodeSpan);
           }
         } else if (text.startsWith("`") && text.endsWith("`")) {
-          paragraph.nodes.push({
+          currentParagraph.push({
             kind: "CodeSpan",
             code: text.slice(1, -1),
           } as DocCodeSpan);
         } else {
-          paragraph.nodes.push({
+          currentParagraph.push({
             kind: "CodeSpan",
             code: text,
           } as DocCodeSpan);
         }
         break;
       }
+
       case "inline-tag": {
         if (part.tag === "@link") {
-          const linkTag: DocLinkTag = {
-            kind: "LinkTag",
-            linkText: part.tsLinkText || part.text,
-          };
+          const linkTag: DocLinkTag = { kind: "LinkTag" };
           if (typeof part.target === "number") {
             linkTag.referenceId = part.target;
-          } else if (typeof part.target === "object" && part.target) {
-            // External reference
-            linkTag.urlDestination = undefined;
-            linkTag.linkText = part.text;
+            if (part.tsLinkText) {
+              linkTag.linkText = part.tsLinkText;
+            }
+          } else if (typeof part.target === "string") {
+            linkTag.urlDestination = part.target;
+            linkTag.linkText = part.tsLinkText || part.text;
+          } else {
+            linkTag.linkText = part.tsLinkText || part.text;
+            unresolvedLinks.push({
+              link: linkTag,
+              rawText: part.text,
+              pkgName,
+            });
           }
-          paragraph.nodes.push(linkTag);
+          currentParagraph.push(linkTag);
         }
         break;
       }
     }
   }
 
-  // Push final paragraph
-  if (paragraph.nodes.length > 0) {
-    nodes.push(paragraph);
-  }
-
-  // If only one paragraph, return its nodes directly as a section with paragraphs
-  return nodes.length > 0 ? nodes : [];
+  flushParagraph();
+  return nodes;
 }
 
-// --- Helpers ---
+const TSDOC_MEANING_TO_KIND: Record<string, Kind> = {
+  variable: Kind.Variable,
+  function: Kind.Function,
+  interface: Kind.Interface,
+  type: Kind.TypeAlias,
+  class: Kind.Class,
+};
 
-function getFileUrlPath(reflection: TDReflection): string | undefined {
-  const source = reflection.sources?.[0];
-  if (!source) return undefined;
-  return source.fileName;
+function resolveTsDocLinks(
+  unresolvedLinks: UnresolvedLink[],
+  packages: Map<string, ApiPackage>,
+): void {
+  for (const { link, rawText, pkgName } of unresolvedLinks) {
+    // Parse TSDoc declaration references:
+    //   @alloy-js/core#(MemberDeclarationContext:variable)
+    //   (JsonFileContext:variable)
+    //   @alloy-js/core#OutputSymbol
+    const match = rawText.match(
+      /^(?:(@[\w-]+\/[\w-]+)#)?\(?([A-Za-z_$][\w$]*)(?::(\w+))?\)?$/,
+    );
+    if (!match) continue;
+
+    const targetPkgName = (match[1] ?? pkgName).replace(/^@alloy-js\//, "");
+    const symbolName = match[2];
+    const meaning = match[3];
+    const preferredKind = meaning ? TSDOC_MEANING_TO_KIND[meaning] : undefined;
+
+    const targetPkg = packages.get(targetPkgName);
+    if (!targetPkg) continue;
+
+    const candidates = targetPkg.members.filter((m) => m.name === symbolName);
+    const resolved =
+      (preferredKind && candidates.find((c) => c.kind === preferredKind)) ??
+      candidates[0];
+    if (resolved) {
+      link.referenceId = resolved.id;
+      if (link.linkText === rawText) {
+        link.linkText = undefined;
+      }
+    }
+  }
+}
+
+function getFileUrlPath(
+  reflection: JSONOutput.DeclarationReflection,
+): string | undefined {
+  return reflection.sources?.[0]?.fileName;
 }

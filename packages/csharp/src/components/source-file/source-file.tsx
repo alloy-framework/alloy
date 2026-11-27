@@ -1,11 +1,6 @@
-import { DocComment } from "#components/doc/comment.jsx";
-import { NamespaceScopes } from "#components/namespace-scopes.jsx";
-import { NamespaceName } from "#components/namespace/namespace-name.jsx";
-import { Reference } from "#components/Reference.jsx";
-import { Usings } from "#components/using/using.jsx";
+import type { Children } from "@alloy-js/core";
 import {
   Block,
-  Children,
   computed,
   SourceFile as CoreSourceFile,
   createScope,
@@ -14,14 +9,19 @@ import {
   Show,
   useBinder,
 } from "@alloy-js/core";
-import {
-  CSharpFormatOptions,
-  useCsharpFormatOptions,
-} from "../../contexts/format-options.js";
+
+import { DocComment } from "#components/doc/comment.jsx";
+import { NamespaceScopes } from "#components/namespace-scopes.jsx";
+import { NamespaceName } from "#components/namespace/namespace-name.jsx";
+import { Reference } from "#components/Reference.jsx";
+import { Usings } from "#components/using/using.jsx";
+
+import type { CSharpFormatOptions } from "../../contexts/format-options.js";
+import { useCsharpFormatOptions } from "../../contexts/format-options.js";
 import { getGlobalNamespace } from "../../contexts/global-namespace.js";
 import { useNamespaceContext } from "../../contexts/namespace.js";
 import { CSharpSourceFileScope } from "../../scopes/source-file.js";
-import { NamespaceSymbol } from "../../symbols/namespace.js";
+import type { NamespaceSymbol } from "../../symbols/namespace.js";
 
 /**
  * Props for {@link SourceFile} component
@@ -76,12 +76,12 @@ export function SourceFile(props: SourceFileProps) {
   });
 
   const header =
-    props.header || props.headerComment ?
+    props.header || props.headerComment ? (
       <SourceFileHeader
         header={props.header}
         headerComment={props.headerComment}
       />
-    : undefined;
+    ) : undefined;
 
   return (
     <CoreSourceFile
@@ -100,20 +100,22 @@ export function SourceFile(props: SourceFileProps) {
             <hbr />
           </>
         )}
-        {nsSymbol === globalNs ?
+        {nsSymbol === globalNs ? (
           content
-        : <>
+        ) : (
+          <>
             namespace <NamespaceName symbol={nsSymbol} />
-            {sourceFileScope.hasBlockNamespace ?
+            {sourceFileScope.hasBlockNamespace ? (
               <Block newline>{content}</Block>
-            : <>
+            ) : (
+              <>
                 ;<hbr />
                 <hbr />
                 {content}
               </>
-            }
+            )}
           </>
-        }
+        )}
       </Scope>
     </CoreSourceFile>
   );

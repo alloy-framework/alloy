@@ -1,20 +1,15 @@
-import { computed, Ref, ShallowRef, shallowRef } from "@vue/reactivity";
+import type { Ref, ShallowRef } from "@vue/reactivity";
+import { computed, shallowRef } from "@vue/reactivity";
+
 import { useBinder } from "./context/binder.js";
 import { useMemberContext } from "./context/member-scope.js";
 import { useScope } from "./context/scope.js";
 import { debug, TracePhase } from "./debug/index.js";
 import { emitDiagnostic, type DiagnosticHandle } from "./diagnostics.js";
 import { effect, onCleanup } from "./reactivity.js";
-import {
-  inspectRefkey,
-  isMemberRefkey,
-  MemberRefkey,
-  refkey,
-  Refkey,
-  Refkeyable,
-  toRefkey,
-} from "./refkey.js";
-import { OutputScope } from "./symbols/output-scope.js";
+import type { MemberRefkey, Refkey, Refkeyable } from "./refkey.js";
+import { inspectRefkey, isMemberRefkey, refkey, toRefkey } from "./refkey.js";
+import type { OutputScope } from "./symbols/output-scope.js";
 import { type OutputSymbol } from "./symbols/output-symbol.js";
 import { formatRefkeys, formatSymbolName } from "./tracer.js";
 export type Metadata = object;
@@ -376,9 +371,9 @@ export function createOutputBinder(options: BinderOptions = {}): Binder {
       scopeAndMemberChain<TScope, TSymbol>(targetDeclarationBase);
 
     let targetLexicalDeclaration =
-      targetMemberPath && targetMemberPath.length > 0 ?
-        (targetMemberPath[0].ownerSymbol! as TSymbol)
-      : targetDeclarationBase;
+      targetMemberPath && targetMemberPath.length > 0
+        ? (targetMemberPath[0].ownerSymbol! as TSymbol)
+        : targetDeclarationBase;
     // when we are resolving from a scope which is a member scope and might have
     // member scope parents, and any symbols in the member path are members of
     // the member scope's owner symbol (i.e., those symbols are in scope where

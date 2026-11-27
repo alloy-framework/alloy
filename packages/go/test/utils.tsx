@@ -1,4 +1,6 @@
-import { Children, Output } from "@alloy-js/core";
+import type { Children } from "@alloy-js/core";
+import { Output } from "@alloy-js/core";
+
 import * as go from "../src/index.js";
 
 export function TestPackage(props: { children: Children }): Children {

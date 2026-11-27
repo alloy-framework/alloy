@@ -1,6 +1,6 @@
 {
   "name": "@alloy-js/rollup-plugin",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "Rollup/Vite plugin for Alloy JSX/TSX transformation via the Babel preset",
   "homepage": "https://github.com/alloy-framework/alloy",
@@ -13,6 +13,13 @@
       "default": "./dist/index.js"
     }
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "default": "./dist/index.js"
+      }
+    }
+  },
   "files": [
     "dist"
   ],
@@ -21,7 +28,7 @@
     "url": "git+https://github.com/alloy-framework/alloy.git"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "watch": "tsc -p ./tsconfig.build.json --watch",
@@ -38,6 +45,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:",
+    "vite": "catalog:",
     "vitest": "catalog:"
   },
   "bugs": "https://github.com/alloy-framework/alloy/issues"

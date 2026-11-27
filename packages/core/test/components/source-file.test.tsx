@@ -1,8 +1,10 @@
-import {
+import type {
   Children,
   CommonFormatOptions,
-  computed,
   ContentOutputFile,
+} from "@alloy-js/core";
+import {
+  computed,
   FormatOptions,
   Indent,
   Output,
@@ -12,6 +14,7 @@ import {
   useContext,
 } from "@alloy-js/core";
 import { describe, expect, it } from "vitest";
+
 import { SourceDirectoryContext } from "../../src/context/source-directory.js";
 import { d } from "../../testing/render.js";
 

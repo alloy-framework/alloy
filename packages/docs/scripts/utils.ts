@@ -1,4 +1,5 @@
 import { useContext } from "@alloy-js/core";
+
 import { ApiModelContext } from "./contexts/api-model.js";
 import {
   ApiItemKind,
@@ -33,7 +34,15 @@ export function mdxEscape(text: string): string {
 }
 
 export function flattenedMembers(iface: ApiInterface) {
-  const members = [...iface.members];
+  const seen = new Set<string>();
+  const members: ApiItem[] = [];
+
+  for (const member of iface.members) {
+    if (!seen.has(member.displayName)) {
+      seen.add(member.displayName);
+      members.push(member);
+    }
+  }
 
   for (const extendsType of iface.extendsTypes ?? []) {
     const refToken = extendsType.excerpt.spannedTokens.find(
@@ -45,7 +54,12 @@ export function flattenedMembers(iface: ApiInterface) {
     if (!refType) continue;
     if (refType.kind !== ApiItemKind.Interface) continue;
 
-    members.push(...(refType as ApiInterface).members);
+    for (const member of (refType as ApiInterface).members) {
+      if (!seen.has(member.displayName)) {
+        seen.add(member.displayName);
+        members.push(member);
+      }
+    }
   }
 
   return members.sort((a, b) => {

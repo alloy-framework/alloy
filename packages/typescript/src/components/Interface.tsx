@@ -1,6 +1,6 @@
+import type { Children, Namekey, Refkey } from "@alloy-js/core";
 import {
   Block,
-  Children,
   childrenArray,
   createSymbol,
   createSymbolSlot,
@@ -9,16 +9,16 @@ import {
   findKeyedChild,
   findUnkeyedChildren,
   Name,
-  Namekey,
-  Refkey,
   Show,
   takeSymbols,
 } from "@alloy-js/core";
+
 import { useTSNamePolicy } from "../name-policy.js";
-import { TypeParameterDescriptor } from "../parameter-descriptor.js";
+import type { TypeParameterDescriptor } from "../parameter-descriptor.js";
 import { useTSLexicalScope, useTSMemberScope } from "../symbols/scopes.js";
 import { TSOutputSymbol, TSSymbolFlags } from "../symbols/ts-output-symbol.js";
-import { CommonDeclarationProps, Declaration } from "./Declaration.js";
+import type { CommonDeclarationProps } from "./Declaration.js";
+import { Declaration } from "./Declaration.js";
 import { TypeParameters } from "./FunctionBase.jsx";
 import { JSDoc } from "./JSDoc.jsx";
 import { MemberDeclaration } from "./MemberDeclaration.jsx";
@@ -65,14 +65,15 @@ const _InterfaceDeclaration = ensureTypeRefContext(
     const typeParametersChildren =
       findKeyedChild(children, TypeParameters.tag) ?? undefined;
 
-    const sTypeParameters =
-      typeParametersChildren ?
-        <>
-          {"<"}
-          {typeParametersChildren}
-          {">"}
-        </>
-      : <TypeParameters parameters={props.typeParameters} />;
+    const sTypeParameters = typeParametersChildren ? (
+      <>
+        {"<"}
+        {typeParametersChildren}
+        {">"}
+      </>
+    ) : (
+      <TypeParameters parameters={props.typeParameters} />
+    );
 
     const extendsPart = props.extends ? <> extends {props.extends}</> : "";
     const filteredChildren = findUnkeyedChildren(children);
@@ -202,9 +203,9 @@ export function InterfaceMember(props: InterfaceMemberProps) {
       refkeys: props.refkey,
       tsFlags:
         TSSymbolFlags.TypeSymbol |
-        ((props.nullish ?? props.optional) ?
-          TSSymbolFlags.Nullish
-        : TSSymbolFlags.None),
+        ((props.nullish ?? props.optional)
+          ? TSSymbolFlags.Nullish
+          : TSSymbolFlags.None),
       namePolicy: useTSNamePolicy().for("interface-member"),
       binder: scope.binder,
     },

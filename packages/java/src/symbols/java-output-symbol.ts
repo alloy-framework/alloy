@@ -1,11 +1,6 @@
-import {
-  createSymbol,
-  Namekey,
-  OutputSpace,
-  OutputSymbol,
-  OutputSymbolOptions,
-  refkey,
-} from "@alloy-js/core";
+import type { Namekey, OutputSpace, OutputSymbolOptions } from "@alloy-js/core";
+import { createSymbol, OutputSymbol, refkey } from "@alloy-js/core";
+
 import { usePackage } from "../components/PackageDirectory.jsx";
 
 export interface JavaOutputSymbolOptions extends OutputSymbolOptions {
@@ -41,9 +36,9 @@ export class JavaOutputSymbol extends OutputSymbol {
     } else {
       const parentPackage = usePackage();
       this.#package =
-        (options.package ?? parentPackage !== null) ?
-          parentPackage?.qualifiedName
-        : "";
+        (options.package ?? parentPackage !== null)
+          ? parentPackage?.qualifiedName
+          : "";
     }
   }
 

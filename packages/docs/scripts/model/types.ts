@@ -122,6 +122,7 @@ export interface DocComment {
 export interface Parameter {
   name: string;
   isOptional: boolean;
+  isRest?: boolean;
   parameterTypeExcerpt: Excerpt;
   tsdocParamBlock?: DocBlock;
 }
@@ -143,6 +144,7 @@ export interface ApiItem {
   /** Unique TypeDoc reflection ID */
   id: number;
   isProtected?: boolean;
+  isInherited?: boolean;
   getAssociatedPackage(): ApiPackage | undefined;
   getMergedSiblings(): ApiItem[];
 }
@@ -213,6 +215,7 @@ export interface ApiPackage {
   name: string;
   displayName: string;
   members: ApiItem[];
+  entryPoints: Map<string, ApiItem[]>;
 }
 
 /**

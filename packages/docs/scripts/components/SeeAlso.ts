@@ -1,4 +1,5 @@
 import { code, mapJoin, useContext } from "@alloy-js/core";
+
 import { ApiModelContext } from "../contexts/api-model.js";
 import type {
   ApiItem,
@@ -26,18 +27,11 @@ export function SeeAlso(props: SeeAlsoProps) {
   const seeBlocks: DocBlock[] = [];
 
   for (const seeBlock of props.type.tsdocComment.seeBlocks) {
-    if (
-      props.splitContexts &&
-      seeBlock.content.nodes.length === 1 &&
-      seeBlock.content.nodes[0].kind === "Paragraph" &&
-      (seeBlock.content.nodes[0] as DocParagraph).nodes[2]?.kind ===
-        "LinkTag" &&
-      ((seeBlock.content.nodes[0] as DocParagraph).nodes[2] as DocLinkTag)
-        .referenceId
-    ) {
-      const linkTag = (seeBlock.content.nodes[0] as DocParagraph)
-        .nodes[2] as DocLinkTag;
-      const resolvedType = apiModel.resolveReference(linkTag.referenceId);
+    const contextLink = props.splitContexts
+      ? getSingleLinkTag(seeBlock)
+      : undefined;
+    if (contextLink?.referenceId !== undefined) {
+      const resolvedType = apiModel.resolveReference(contextLink.referenceId);
 
       if (resolvedType && resolvedType.displayName.indexOf("Context") > -1) {
         contextsProvided.push(seeBlock);
@@ -76,4 +70,19 @@ export function SeeAlso(props: SeeAlsoProps) {
     );
 
   return [contextsProvidedList, seeAlsoList];
+}
+
+function getSingleLinkTag(seeBlock: DocBlock): DocLinkTag | undefined {
+  if (seeBlock.content.nodes.length !== 1) return undefined;
+  const first = seeBlock.content.nodes[0];
+  if (first.kind !== "Paragraph") return undefined;
+  const significant = (first as DocParagraph).nodes.filter(
+    (n) =>
+      n.kind !== "SoftBreak" &&
+      !(n.kind === "PlainText" && "text" in n && String(n.text).trim() === ""),
+  );
+  if (significant[0]?.kind === "LinkTag") {
+    return significant[0] as DocLinkTag;
+  }
+  return undefined;
 }

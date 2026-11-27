@@ -9,6 +9,7 @@ import {
   sbr,
   Show,
 } from "@alloy-js/core/stc";
+
 import type { ComponentApi } from "../../build-json.js";
 import { ImportPathContext } from "../../contexts/import-path.js";
 import type { ApiInterface, ApiPropertySignature } from "../../model/index.js";

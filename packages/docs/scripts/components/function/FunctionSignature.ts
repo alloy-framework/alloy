@@ -1,4 +1,5 @@
 import { code, useContext } from "@alloy-js/core";
+
 import { ImportPathContext } from "../../contexts/import-path.js";
 import type { ApiFunction } from "../../model/index.js";
 import { cleanExcerpt } from "../../utils.js";

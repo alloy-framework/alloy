@@ -1,15 +1,14 @@
 // Declare libraries (dependencies) that you are adding to the project.
 // Allows discovery of symbols from these libraries for use in the program
 
+import type { Binder, Refkey, SymbolCreator } from "@alloy-js/core";
 import {
-  Binder,
   createScope,
   createSymbol,
   getSymbolCreatorSymbol,
-  Refkey,
   refkey,
-  SymbolCreator,
 } from "@alloy-js/core";
+
 import {
   JavaOutputSymbol,
   JavaPackageScope,
@@ -43,8 +42,9 @@ function createSymbols(
 }
 
 export type LibraryRefkeys<T extends LibraryDescriptor> = {
-  [S in T[keyof T] extends readonly string[] ? T[keyof T][number]
-  : never]: Refkey;
+  [S in T[keyof T] extends readonly string[]
+    ? T[keyof T][number]
+    : never]: Refkey;
 };
 
 export interface CreateLibraryProps<T extends LibraryDescriptor> {

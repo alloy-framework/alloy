@@ -1,4 +1,4 @@
-import dagre from "dagre";
+import dagre from "@dagrejs/dagre";
 import { useEffect, useMemo, useState } from "react";
 
 import type {

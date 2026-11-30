@@ -1,4 +1,4 @@
-import { DIFF_EQUAL, diff_match_patch } from "diff-match-patch";
+import { DIFF_EQUAL, diffCleanupSemantic, diffMain } from "diff-match-patch-es";
 
 import { type Db, type Opts, formatComponentStack } from "../types.js";
 
@@ -182,9 +182,8 @@ function buildFileTextRanges(
   const nodeText = textNodes.map((n) => n.value).join("");
 
   // Diff concatenated text vs file content to find equal segments
-  const dmp = new diff_match_patch();
-  const diffs = dmp.diff_main(nodeText, fileContent);
-  dmp.diff_cleanupSemantic(diffs);
+  const diffs = diffMain(nodeText, fileContent);
+  diffCleanupSemantic(diffs);
 
   const equalSegments: {
     nodeStart: number;

@@ -30,7 +30,6 @@ catalog:
   "@rollup/plugin-node-resolve": ^16.0.3
   "@tailwindcss/vite": ^4.1.18
   "@tanstack/react-virtual": ^3.13.6
-  "@types/diff-match-patch": ^1.0.36
   "@types/node": ^26.1.1
   "@types/react": ^19.2.5
   "@types/react-dom": ^19.2.3
@@ -47,7 +46,7 @@ catalog:
   cli-table3: ^0.6.5
   clsx: ^2.1.1
   devalue: ^5.8.1
-  diff-match-patch: ^1.0.5
+  diff-match-patch-es: ^2.0.1
   fast-xml-parser: ^5.8.0
   html-entities: 2.6.0
   listr2: ^10.2.1

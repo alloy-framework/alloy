@@ -24,7 +24,7 @@
     "class-variance-authority": "catalog:",
     "clsx": "catalog:",
     "devalue": "catalog:",
-    "diff-match-patch": "catalog:",
+    "diff-match-patch-es": "catalog:",
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
@@ -34,7 +34,6 @@
   },
   "devDependencies": {
     "@alloy-js/core": "workspace:~",
-    "@types/diff-match-patch": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

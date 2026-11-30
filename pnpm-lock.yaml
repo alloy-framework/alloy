@@ -60,9 +60,6 @@ catalogs:
     '@tanstack/react-virtual':
       specifier: ^3.13.6
       version: 3.14.7
-    '@types/diff-match-patch':
-      specifier: ^1.0.36
-      version: 1.0.36
     '@types/node':
       specifier: ^26.1.1
       version: 26.1.1
@@ -111,9 +108,9 @@ catalogs:
     devalue:
       specifier: ^5.8.1
       version: 5.8.2
-    diff-match-patch:
-      specifier: ^1.0.5
-      version: 1.0.5
+    diff-match-patch-es:
+      specifier: ^2.0.1
+      version: 2.0.1
     fast-xml-parser:
       specifier: ^5.8.0
       version: 5.10.1
@@ -519,9 +516,9 @@ importers:
       devalue:
         specifier: 'catalog:'
         version: 5.8.2
-      diff-match-patch:
+      diff-match-patch-es:
         specifier: 'catalog:'
-        version: 1.0.5
+        version: 2.0.1
       lucide-react:
         specifier: 'catalog:'
         version: 1.25.0(react@19.2.7)
@@ -544,9 +541,6 @@ importers:
       '@alloy-js/core':
         specifier: workspace:~
         version: link:../core
-      '@types/diff-match-patch':
-        specifier: 'catalog:'
-        version: 1.0.36
       '@types/node':
         specifier: 'catalog:'
         version: 26.1.1
@@ -840,13 +834,10 @@ importers:
 
   packages/trace-cli:
     dependencies:
-      diff-match-patch:
+      diff-match-patch-es:
         specifier: 'catalog:'
-        version: 1.0.5
+        version: 2.0.1
     devDependencies:
-      '@types/diff-match-patch':
-        specifier: 'catalog:'
-        version: 1.0.36
       '@types/node':
         specifier: 'catalog:'
         version: 26.1.1
@@ -3303,9 +3294,6 @@ packages:
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
 
-  '@types/diff-match-patch@1.0.36':
-    resolution: {integrity: sha512-xFdR6tkm0MWvBfO8xXCSsinYxHcqkQUlcHeSpMC2ukzOb6lwQAfDmW+Qt0AvlGd8HpsS28qKsB+oPeJn9I39jg==}
-
   '@types/estree-jsx@1.0.5':
     resolution: {integrity: sha512-52CcUVNFyfb1A2ALocQw/Dd1BQFNmSdkuC3BkZ6iqhdMfQz7JWOFRuJFloOzjk+6WijU56m9oKXFAXc7o3Towg==}
 
@@ -3924,8 +3912,8 @@ packages:
   devlop@1.1.0:
     resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
 
-  diff-match-patch@1.0.5:
-    resolution: {integrity: sha512-IayShXAgj/QMXgB0IWmKx+rOPuGMhqm5w6jvFxmVenXKIzRqTAAsbBPT3kWQeGANj3jGgvcvv4yK6SxqYmikgw==}
+  diff-match-patch-es@2.0.1:
+    resolution: {integrity: sha512-+Sl+/H47ArQiKPp8fA307M1RwyCwFqNhggw0mAEFherLNL/J2ZUFZsnELj65Cir91VfVPx3jlNzeKBdr+QAFTw==}
 
   diff@8.0.4:
     resolution: {integrity: sha512-DPi0FmjiSU5EvQV0++GFDOJ9ASQUVFh5kD+OzOnYdi7n3Wpm9hWWGfB/O2blfHcMVTL5WkQXSnRiK9makhrcnw==}
@@ -7992,8 +7980,6 @@ snapshots:
 
   '@types/deep-eql@4.0.2': {}
 
-  '@types/diff-match-patch@1.0.36': {}
-
   '@types/estree-jsx@1.0.5':
     dependencies:
       '@types/estree': 1.0.9
@@ -8617,7 +8603,7 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  diff-match-patch@1.0.5: {}
+  diff-match-patch-es@2.0.1: {}
 
   diff@8.0.4: {}
 

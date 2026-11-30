@@ -109,9 +109,9 @@ You don't have to hand-maintain the `publishConfig` copy. The repo's `eng/sync-p
 ### Build Pipeline
 
 1. **TypeScript** — incremental type-checking, emits `.d.ts` declarations only.
-2. **Babel** — transforms each `.ts`/`.tsx` file using `@alloy-js/babel-preset`, which includes:
-   - `@alloy-js/babel-plugin` — whitespace-preserving JSX transform.
-   - `@alloy-js/babel-plugin-jsx-dom-expressions` — fine-grained reactive JSX compilation (Solid.js-style).
+2. **Babel** — transforms each `.ts`/`.tsx` file using `@alloy-js/babel-preset`, which combines:
+   - `@alloy-js/babel-plugin` — whitespace-preserving JSX preprocessing and `.jsx` import normalization.
+   - Alloy's reactive JSX runtime transform — compiles components, intrinsics, reactive prop getters, and lazy children against `@alloy-js/core/jsx-runtime`.
 
 Output preserves directory structure: `src/foo.tsx` → `dist/src/foo.js`. Without explicit `rootDir`, TypeScript infers it from the full `include` set, so `src/` appears in the output path. Set `"rootDir": "src"` in `tsconfig.json` to strip it.
 

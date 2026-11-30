@@ -15,7 +15,8 @@ import {
   writeOutput,
 } from "@alloy-js/core";
 import { PackageJsonFile, SourceFile } from "@alloy-js/typescript";
-import prompts from "prompts";
+import input from "@inquirer/input";
+import select from "@inquirer/select";
 
 const displayHelp = () => {
   console.log(`
@@ -130,115 +131,103 @@ const promptForPackageInfo = async (
     };
   }
 
-  const questions: prompts.PromptObject[] = [];
+  try {
+    const name =
+      cmdArgs.name ||
+      (await input({
+        message: "package name:",
+        default: defaultName,
+      })) ||
+      defaultName;
 
-  if (!cmdArgs.name) {
-    questions.push({
-      type: "text",
-      name: "name",
-      message: "package name:",
-      initial: defaultName,
-    });
-  }
+    const version =
+      cmdArgs.version ||
+      (await input({
+        message: "version:",
+        default: "1.0.0",
+      })) ||
+      "1.0.0";
 
-  if (!cmdArgs.version) {
-    questions.push({
-      type: "text",
-      name: "version",
-      message: "version:",
-      initial: "1.0.0",
-    });
-  }
+    const description =
+      cmdArgs.description ||
+      (await input({
+        message: "description:",
+      }));
 
-  if (!cmdArgs.description) {
-    questions.push({
-      type: "text",
-      name: "description",
-      message: "description:",
-    });
-  }
+    const repository =
+      cmdArgs.repository ||
+      (await input({
+        message: "git repository:",
+      }));
 
-  if (!cmdArgs.repository) {
-    questions.push({
-      type: "text",
-      name: "repository",
-      message: "git repository:",
-    });
-  }
-
-  if (!cmdArgs.keywords) {
-    questions.push({
-      type: "list",
-      name: "keywords",
-      message: "keywords (comma separated):",
-    });
-  }
-
-  if (!cmdArgs.author) {
-    questions.push({
-      type: "text",
-      name: "author",
-      message: "author:",
-    });
-  }
-
-  if (!cmdArgs.license) {
-    questions.push({
-      type: "text",
-      name: "license",
-      message: "license:",
-      initial: "ISC",
-    });
-  }
-
-  if (!cmdArgs.type) {
-    questions.push({
-      type: "select",
-      name: "type",
-      message: "project type:",
-      choices: [
-        {
-          title: "project using jsx templates",
-          value: "project",
-          description:
-            "Use alloy and jsx templates to generate code. Requires a babel transform.",
-        },
-        {
-          title: "project using string template components",
-          value: "stc-project",
-          description:
-            "Use alloy and string templates to generate code. Does not require babel transform.",
-        },
-        {
-          title: "library",
-          value: "library",
-          description:
-            "Create a library of alloy JSX components. Requires a babel transform.",
-        },
-      ],
-    });
-  }
-
-  const answers =
-    questions.length > 0
-      ? await prompts(questions, {
-          onCancel: (p) => {
-            console.log("Operation canceled. No files were generated.");
-            process.exit(0);
-          },
+    const keywords =
+      cmdArgs.keywords ||
+      (
+        await input({
+          message: "keywords (comma separated):",
         })
-      : {};
+      )
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean);
 
-  return {
-    name: cmdArgs.name || answers.name || defaultName,
-    version: cmdArgs.version || answers.version || "1.0.0",
-    description: cmdArgs.description || answers.description || "",
-    repository: cmdArgs.repository || answers.repository || "",
-    keywords: cmdArgs.keywords || answers.keywords || [],
-    author: cmdArgs.author || answers.author || "",
-    license: cmdArgs.license || answers.license || "ISC",
-    type: cmdArgs.type || answers.type || "project",
-  };
+    const author =
+      cmdArgs.author ||
+      (await input({
+        message: "author:",
+      }));
+
+    const license =
+      cmdArgs.license ||
+      (await input({
+        message: "license:",
+        default: "ISC",
+      })) ||
+      "ISC";
+
+    const type =
+      cmdArgs.type ||
+      (await select<PackageInfo["type"]>({
+        message: "project type:",
+        choices: [
+          {
+            name: "project using jsx templates",
+            value: "project",
+            description:
+              "Use alloy and jsx templates to generate code. Requires a babel transform.",
+          },
+          {
+            name: "project using string template components",
+            value: "stc-project",
+            description:
+              "Use alloy and string templates to generate code. Does not require babel transform.",
+          },
+          {
+            name: "library",
+            value: "library",
+            description:
+              "Create a library of alloy JSX components. Requires a babel transform.",
+          },
+        ],
+      }));
+
+    return {
+      name,
+      version,
+      description,
+      repository,
+      keywords,
+      author,
+      license,
+      type,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === "ExitPromptError") {
+      console.log("Operation canceled. No files were generated.");
+      process.exit(0);
+    }
+    throw error;
+  }
 };
 
 // Load dependencies and versions from JSON files

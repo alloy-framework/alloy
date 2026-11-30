@@ -1,4 +1,4 @@
-import { DIFF_EQUAL, diff_match_patch } from "diff-match-patch";
+import { DIFF_EQUAL, diffCleanupSemantic, diffMain } from "diff-match-patch-es";
 import { useCallback, useEffect, useState } from "react";
 
 import type { OpenTab } from "@/hooks/use-tabs";
@@ -64,9 +64,8 @@ export function useFileTextRanges({
         return ranges;
       }
 
-      const dmp = new diff_match_patch();
-      const diffs = dmp.diff_main(nodeText, contents);
-      dmp.diff_cleanupSemantic(diffs);
+      const diffs = diffMain(nodeText, contents);
+      diffCleanupSemantic(diffs);
 
       const equalSegments: Array<{
         nodeStart: number;

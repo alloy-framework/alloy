@@ -9,7 +9,7 @@
   "type": "module",
   "packageManager": "pnpm@11.5.2",
   "scripts": {
-    "build": "pnpm -r --workspace-concurrency=Infinity build",
+    "build": "pnpm -r --workspace-concurrency=0 build",
     "watch": "tsc --build ./tsconfig.ws.json --watch",
     "change": "chronus",
     "clean": "pnpm -r run clean && rimraf **/.temp/",
@@ -28,14 +28,13 @@
     "@chronus/github": "^1.0.3",
     "@chronus/github-pr-commenter": "^1.0.3",
     "@types/node": "catalog:",
-    "concurrently": "catalog:",
     "execa": "^10.0.0",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
-    "pathe": "^2.0.3",
+    "pathe": "catalog:",
     "rimraf": "catalog:",
-    "tsx": "^4.20.3",
+    "tsx": "catalog:",
     "vitest": "catalog:"
   }
 }

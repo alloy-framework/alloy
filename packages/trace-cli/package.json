@@ -25,11 +25,10 @@
     "build": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "@types/diff-match-patch": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:"
   },
   "dependencies": {
-    "diff-match-patch": "catalog:"
+    "diff-match-patch-es": "catalog:"
   }
 }

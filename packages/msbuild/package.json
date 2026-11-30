@@ -75,9 +75,7 @@
     "@alloy-js/cli": "workspace:~",
     "@alloy-js/rollup-plugin": "workspace:~",
     "@alloy-js/typescript": "workspace:~",
-    "@rollup/plugin-typescript": "catalog:",
     "@types/node": "catalog:",
-    "concurrently": "catalog:",
     "fast-xml-parser": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

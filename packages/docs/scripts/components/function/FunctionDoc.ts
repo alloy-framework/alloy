@@ -1,4 +1,5 @@
 import type { FunctionApi } from "../../build-json.js";
+import { getSignatures } from "../../utils.js";
 import { DocSourceFile, FunctionOverloadDoc } from "../stc/index.js";
 
 export interface FunctionDocProps {
@@ -6,13 +7,16 @@ export interface FunctionDocProps {
 }
 
 export function FunctionDoc(props: FunctionDocProps) {
-  const title = props.fn.functions[0].displayName;
+  const fn = props.fn.fn;
+  const signatures = getSignatures(fn);
 
-  return DocSourceFile({ title, declares: [props.fn.functions[0]] }).children(
-    props.fn.functions.map((fn) =>
+  return DocSourceFile({ title: fn.name, declares: [fn] }).children(
+    signatures.map((sig, i) =>
       FunctionOverloadDoc({
         fn,
-        omitOverloadIndex: props.fn.functions.length === 1,
+        sig,
+        overloadIndex: i + 1,
+        omitOverloadIndex: signatures.length === 1,
       }),
     ),
   );

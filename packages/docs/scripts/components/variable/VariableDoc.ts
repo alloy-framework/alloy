@@ -1,5 +1,5 @@
 import type { VariableApi } from "../../build-json.js";
-import { cleanExcerpt } from "../../utils.js";
+import { cleanExcerpt, formatVariableDeclaration } from "../../utils.js";
 import {
   Code,
   DocSourceFile,
@@ -16,14 +16,14 @@ export interface VariableDocProps {
 
 export function VariableDoc(props: VariableDocProps) {
   const apiVariable = props.variable.variable;
-
-  const title = props.variable.variable.displayName;
+  const title = apiVariable.name;
+  const excerptText = cleanExcerpt(formatVariableDeclaration(apiVariable));
 
   return DocSourceFile({ title, declares: apiVariable }).children(
     Summary({ type: apiVariable }),
-    MdxParagraph().children(
-      Code({ language: "ts" }).children(cleanExcerpt(apiVariable.excerpt.text)),
-    ),
+    excerptText
+      ? MdxParagraph().children(Code({ language: "ts" }).children(excerptText))
+      : "",
     Remarks({ type: apiVariable }),
     Examples({ type: apiVariable }),
     SeeAlso({ type: apiVariable }),

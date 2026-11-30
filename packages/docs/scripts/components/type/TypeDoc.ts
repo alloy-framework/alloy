@@ -1,8 +1,7 @@
-import type { ApiClass, ApiInterface } from "@microsoft/api-extractor-model";
-import { ApiItemKind } from "@microsoft/api-extractor-model";
+import { ReflectionKind } from "typedoc";
 
 import type { TypeApi } from "../../build-json.js";
-import { cleanExcerpt } from "../../utils.js";
+import { cleanExcerpt, formatTypeAliasDeclaration } from "../../utils.js";
 import {
   Code,
   DocSourceFile,
@@ -20,15 +19,17 @@ export interface TypeDocProps {
 
 export function TypeDoc(props: TypeDocProps) {
   const apiType = props.type.type;
-  const title = apiType.displayName;
+  const title = apiType.name;
 
   return DocSourceFile({ title, declares: [apiType] }).children(
     Summary({ type: apiType }),
-    apiType.kind === ApiItemKind.TypeAlias
+    apiType.kind === ReflectionKind.TypeAlias
       ? MdxParagraph().children(
-          Code({ language: "ts" }).children(cleanExcerpt(apiType.excerpt.text)),
+          Code({ language: "ts" }).children(
+            cleanExcerpt(formatTypeAliasDeclaration(apiType)),
+          ),
         )
-      : TypeMembers({ type: apiType as ApiInterface | ApiClass }),
+      : TypeMembers({ type: apiType }),
     Remarks({ type: apiType }),
     Examples({ type: apiType }),
     SeeAlso({ type: apiType }),

@@ -31,8 +31,7 @@
     }
   },
   "scripts": {
-    "generate-docs": "api-extractor run",
-    "build": "alloy build --with-dev && npm run generate-docs",
+    "build": "alloy build --with-dev",
     "clean": "rimraf dist/ .temp/",
     "watch": "alloy build --watch",
     "test": "vitest run"
@@ -50,7 +49,6 @@
     "@alloy-js/cli": "workspace:~",
     "@alloy-js/rollup-plugin": "workspace:~",
     "@alloy-js/typescript": "workspace:~",
-    "@microsoft/api-extractor": "catalog:",
     "@types/node": "catalog:",
     "html-entities": "catalog:",
     "marked": "catalog:",

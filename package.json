@@ -36,7 +36,6 @@
     "pathe": "^2.0.3",
     "rimraf": "catalog:",
     "tsx": "^4.20.3",
-    "typedoc": "^0.28.8",
     "vitest": "catalog:"
   }
 }

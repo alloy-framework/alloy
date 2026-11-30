@@ -1,4 +1,4 @@
-import type { ApiFunction } from "@microsoft/api-extractor-model";
+import type { DeclarationReflection, SignatureReflection } from "typedoc";
 
 import {
   Examples,
@@ -14,23 +14,25 @@ import {
 } from "../stc/index.js";
 
 export interface FunctionOverloadDocProps {
-  fn: ApiFunction;
+  fn: DeclarationReflection;
+  sig: SignatureReflection;
+  overloadIndex: number;
   omitOverloadIndex?: boolean;
 }
 
 export function FunctionOverloadDoc(props: FunctionOverloadDocProps) {
   const root = props.omitOverloadIndex
     ? MdxParagraph()
-    : MdxSection({ title: `Overload ${props.fn.overloadIndex}` });
+    : MdxSection({ title: `Overload ${props.overloadIndex}` });
 
   return root.children(
-    Summary({ type: props.fn }),
-    FunctionSignature({ fn: props.fn }),
-    FunctionParameters({ fn: props.fn }),
-    FunctionOptions({ fn: props.fn }),
-    FunctionReturn({ fn: props.fn }),
-    Remarks({ type: props.fn }),
-    Examples({ type: props.fn }),
-    SeeAlso({ type: props.fn }),
+    Summary({ type: props.sig }),
+    FunctionSignature({ fn: props.fn, sig: props.sig }),
+    FunctionParameters({ sig: props.sig }),
+    FunctionOptions({ sig: props.sig }),
+    FunctionReturn({ sig: props.sig }),
+    Remarks({ type: props.sig }),
+    Examples({ type: props.sig }),
+    SeeAlso({ type: props.sig }),
   );
 }

@@ -13,9 +13,9 @@ export function ContextAccessor(props: ContextAccessorProps) {
 
   if (contextAccessor) {
     const c = code`
-      import { ${contextAccessor.displayName} } from "@alloy-js/core";
+      import { ${contextAccessor.name} } from "@alloy-js/core";
       
-      const myContext = ${contextAccessor.displayName}();
+      const myContext = ${contextAccessor.name}();
     `;
 
     return section.children(

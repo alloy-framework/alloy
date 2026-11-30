@@ -1,18 +1,18 @@
-import type { BasicScope } from "@alloy-js/core";
 import {
+  BasicScope,
   refkey,
   SourceFileContext,
   useContext,
   useScope,
 } from "@alloy-js/core";
 import { Declaration } from "@alloy-js/core/stc";
-import type { ApiItem } from "@microsoft/api-extractor-model";
+import type { DeclarationReflection } from "typedoc";
 
 import { DocSymbol } from "../symbols/doc-symbol.js";
 
 export interface DocDeclarationProps {
   name: string;
-  apiItem: ApiItem;
+  apiItem: DeclarationReflection;
 }
 
 export function DocDeclaration(props: DocDeclarationProps) {

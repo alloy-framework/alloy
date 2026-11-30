@@ -9,19 +9,21 @@ import {
   sbr,
   Show,
 } from "@alloy-js/core/stc";
-import type {
-  ApiInterface,
-  ApiPropertySignature,
-} from "@microsoft/api-extractor-model";
+import type { DeclarationReflection } from "typedoc";
 
 import type { ComponentApi } from "../../build-json.js";
 import { ImportPathContext } from "../../contexts/import-path.js";
-import { flattenedMembers } from "../../utils.js";
+import {
+  flattenedMembers,
+  formatType,
+  getPackageName,
+  getPropertyType,
+} from "../../utils.js";
 import { Code, MdxParagraph } from "../stc/index.js";
 
 export interface ComponentSignatureProps {
   component: ComponentApi;
-  propsType?: ApiInterface;
+  propsType?: DeclarationReflection;
 }
 
 export function ComponentSignature(props: ComponentSignatureProps) {
@@ -29,12 +31,12 @@ export function ComponentSignature(props: ComponentSignatureProps) {
   let stcParamHelp: Children = "";
   const hasChildren =
     props.propsType &&
-    props.propsType.members.some((prop) => prop.displayName === "children");
+    (props.propsType.children ?? []).some((prop) => prop.name === "children");
   // construct the code snippet for the component signature
   if (props.propsType) {
-    const members = (
-      flattenedMembers(props.propsType) as ApiPropertySignature[]
-    ).filter((prop) => prop.name !== "children");
+    const members = flattenedMembers(props.propsType).filter(
+      (prop) => prop.name !== "children",
+    );
     paramHelp = List({ line: true }).children(...members.map(propHelp));
 
     stcParamHelp = List({
@@ -47,7 +49,7 @@ export function ComponentSignature(props: ComponentSignatureProps) {
   const name = props.component.componentFunction.name;
   const packageSrc =
     useContext(ImportPathContext) ??
-    props.component.componentFunction.getAssociatedPackage()?.displayName;
+    getPackageName(props.component.componentFunction);
 
   const jsxCode = text`
     import { ${name} } from "${packageSrc}";${hbr()}${hbr()}
@@ -87,23 +89,26 @@ export function ComponentSignature(props: ComponentSignatureProps) {
   `;
 }
 
-function propHelp(prop: ApiPropertySignature) {
-  if (!prop.propertyTypeExcerpt) {
+function propHelp(prop: DeclarationReflection) {
+  const propType = getPropertyType(prop);
+  if (!propType) {
     return undefined;
   }
-  if (prop.propertyTypeExcerpt.text === "boolean") {
+  const typeText = formatType(propType);
+  if (typeText === "boolean") {
     return `${prop.name}`;
-  } else if (prop.propertyTypeExcerpt.text === "string") {
+  } else if (typeText === "string") {
     return `${prop.name}="string"`;
-  } else if (prop.propertyTypeExcerpt.text === "number") {
+  } else if (typeText === "number") {
     return `${prop.name}={number}`;
   } else {
-    return `${prop.name}={${escapeForTemplateLiteral(prop.propertyTypeExcerpt.text)}}`;
+    return `${prop.name}={${escapeForTemplateLiteral(typeText)}}`;
   }
 }
 
-function stcPropHelp(prop: ApiPropertySignature) {
-  return `${prop.name}: ${prop.propertyTypeExcerpt && escapeForTemplateLiteral(prop.propertyTypeExcerpt.text)}`;
+function stcPropHelp(prop: DeclarationReflection) {
+  const propType = getPropertyType(prop);
+  return `${prop.name}: ${propType ? escapeForTemplateLiteral(formatType(propType)) : ""}`;
 }
 
 function escapeForTemplateLiteral(text: string) {

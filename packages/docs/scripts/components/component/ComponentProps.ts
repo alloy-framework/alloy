@@ -1,9 +1,9 @@
-import type { ApiInterface } from "@microsoft/api-extractor-model";
+import type { DeclarationReflection } from "typedoc";
 
 import { InterfaceMembers, MdxSection } from "../stc/index.js";
 
 export interface ComponentPropsProps {
-  propType?: ApiInterface;
+  propType?: DeclarationReflection;
 }
 
 export function ComponentProps(props: ComponentPropsProps) {

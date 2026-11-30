@@ -1,25 +1,20 @@
-import type { ApiItem } from "@microsoft/api-extractor-model";
-import { StandardTags, type DocBlock, type DocComment } from "@microsoft/tsdoc";
+import type { DeclarationReflection, SignatureReflection } from "typedoc";
 
+import { getComment } from "../utils.js";
 import { MdxParagraph, MdxSection, TsDoc } from "./stc/index.js";
 
 export interface ExamplesProps {
-  type: ApiItem & { tsdocComment?: DocComment };
+  type: DeclarationReflection | SignatureReflection;
 }
 
 export function Examples(props: ExamplesProps) {
-  if (!props.type.tsdocComment) return "";
-
-  const exampleBlocks: DocBlock[] = props.type.tsdocComment.customBlocks.filter(
-    (x) =>
-      x.blockTag.tagNameWithUpperCase ===
-      StandardTags.example.tagNameWithUpperCase,
-  );
-
+  const exampleBlocks = getComment(props.type)?.getTags("@example") ?? [];
   if (exampleBlocks.length === 0) return "";
 
   const exampleCode = exampleBlocks.map((block) =>
-    MdxParagraph().children(TsDoc({ node: block, context: props.type })),
+    MdxParagraph().children(
+      TsDoc({ parts: block.content, context: props.type }),
+    ),
   );
 
   return MdxSection({

@@ -1,5 +1,4 @@
 import { mapJoin, type Children } from "@alloy-js/core";
-import type { ApiItem } from "@microsoft/api-extractor-model";
 
 import type { ComponentApi } from "../../build-json.js";
 import {
@@ -19,7 +18,7 @@ export interface ComponentDocProps {
 
 export function ComponentDoc(props: ComponentDocProps) {
   const { componentFunction, componentProps } = props.component;
-  const title = componentFunction.displayName;
+  const title = componentFunction.name;
 
   let overloadBlocks: Children;
 
@@ -50,7 +49,7 @@ export function ComponentDoc(props: ComponentDocProps) {
 
   return DocSourceFile({
     title,
-    declares: (componentProps as ApiItem[]).concat(componentFunction),
+    declares: [...componentProps, componentFunction],
   }).children(
     Summary({ type: componentFunction }),
     overloadBlocks,

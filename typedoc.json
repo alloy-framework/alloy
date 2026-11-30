@@ -1,0 +1,23 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPointStrategy": "packages",
+  "entryPoints": [
+    "packages/core",
+    "packages/typescript",
+    "packages/csharp",
+    "packages/java",
+    "packages/json",
+    "packages/python",
+    "packages/go"
+  ],
+  "readme": "none",
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "excludeExternals": true,
+  "excludeNotDocumented": false,
+  "packageOptions": {
+    "excludePrivate": true,
+    "excludeInternal": true,
+    "excludeExternals": true
+  }
+}

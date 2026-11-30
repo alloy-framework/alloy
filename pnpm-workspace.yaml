@@ -20,6 +20,8 @@ catalog:
   "@babel/preset-typescript": 8.0.1
   "@babel/types": ^8.0.4
   "@dagrejs/dagre": ^3.1.4
+  "@inquirer/input": ^5.2.1
+  "@inquirer/select": ^5.3.1
   "@radix-ui/react-context-menu": ^2.2.6
   "@radix-ui/react-dropdown-menu": ^2.1.6
   "@radix-ui/react-tabs": ^1.1.13
@@ -30,7 +32,6 @@ catalog:
   "@tanstack/react-virtual": ^3.13.6
   "@types/diff-match-patch": ^1.0.36
   "@types/node": ^26.1.1
-  "@types/prompts": ^2.4.9
   "@types/react": ^19.2.5
   "@types/react-dom": ^19.2.3
   "@types/ws": ^8.18.1
@@ -57,7 +58,6 @@ catalog:
   oxlint-tsgolint: ^0.25.0
   pathe: ^2.0.3
   picocolors: ^1.1.1
-  prompts: ^2.4.2
   react: ^19.2.0
   react-dom: ^19.2.0
   react-resizable-panels: ^4.4.1

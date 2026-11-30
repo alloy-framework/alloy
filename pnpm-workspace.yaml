@@ -14,9 +14,7 @@ overrides:
 catalog:
   "@astrojs/check": ^0.9.6
   "@astrojs/starlight": ^0.41.3
-  "@babel/cli": ^7.24.7
   "@babel/core": 8.0.1
-  "@babel/generator": ^8.0.0
   "@babel/helper-module-imports": 8.0.0
   "@babel/plugin-syntax-jsx": ^8.0.1
   "@babel/preset-typescript": 8.0.1
@@ -27,7 +25,6 @@ catalog:
   "@radix-ui/react-toast": ^1.2.6
   "@rollup/plugin-babel": ^7.1.0
   "@rollup/plugin-node-resolve": ^16.0.3
-  "@rollup/plugin-typescript": ^12.3.0
   "@tailwindcss/vite": ^4.1.18
   "@tanstack/react-virtual": ^3.13.6
   "@types/dagre": ^0.7.53
@@ -48,7 +45,6 @@ catalog:
   class-variance-authority: ^0.7.1
   cli-table3: ^0.6.5
   clsx: ^2.1.1
-  concurrently: ^10.0.3
   dagre: ^0.8.5
   devalue: ^5.8.1
   diff-match-patch: ^1.0.5

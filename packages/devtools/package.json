@@ -14,16 +14,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@dagrejs/dagre": "catalog:",
     "@radix-ui/react-context-menu": "catalog:",
     "@radix-ui/react-dropdown-menu": "catalog:",
     "@radix-ui/react-tabs": "catalog:",
     "@radix-ui/react-toast": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@tanstack/react-virtual": "catalog:",
-    "@types/dagre": "catalog:",
     "class-variance-authority": "catalog:",
     "clsx": "catalog:",
-    "dagre": "catalog:",
     "devalue": "catalog:",
     "diff-match-patch": "catalog:",
     "lucide-react": "catalog:",

@@ -103,12 +103,11 @@
     "@alloy-js/rollup-plugin": "workspace:~",
     "@alloy-js/typescript": "workspace:~",
     "@rollup/plugin-typescript": "catalog:",
-    "@types/js-yaml": "catalog:",
     "@types/node": "catalog:",
     "concurrently": "catalog:",
-    "js-yaml": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "yaml": "catalog:"
   },
   "type": "module"
 }

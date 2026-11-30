@@ -76,11 +76,9 @@
     "@alloy-js/rollup-plugin": "workspace:~",
     "@alloy-js/typescript": "workspace:~",
     "@rollup/plugin-typescript": "catalog:",
-    "@types/js-yaml": "catalog:",
     "@types/node": "catalog:",
     "concurrently": "catalog:",
     "fast-xml-parser": "catalog:",
-    "js-yaml": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },

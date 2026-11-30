@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { refkey } from "@alloy-js/core";
 import { ArrowFunction } from "@alloy-js/typescript";
-import { load as parseYaml } from "js-yaml";
+import { parse as parseYaml } from "yaml";
 
 import type { Descriptor, NamespaceDescriptor } from "#createLibrary";
 

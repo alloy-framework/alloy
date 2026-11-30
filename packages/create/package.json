@@ -29,10 +29,10 @@
     "@alloy-js/rollup-plugin": "workspace:~",
     "@types/node": "catalog:",
     "@types/prompts": "catalog:",
-    "js-yaml": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "yaml": "catalog:"
   },
   "type": "module",
   "files": [

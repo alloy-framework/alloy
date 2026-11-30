@@ -17,54 +17,31 @@ export interface AlloyJsxTransformOptions {
    * `memo()` calls. Defaults to `true` unless `BABEL_ENV`/`NODE_ENV` is `"production"`.
    */
   addSourceInfo?: boolean;
-  /** Leading comment marker that opts an expression out of reactive wrapping. @default "@once" */
-  staticMarker?: string;
-  /** Runtime helper name for memoizing dynamic child expressions. @default "memo" */
-  memoWrapper?: string;
-  /** Component names to auto-import from `moduleName` when not bound in scope. @default [] */
-  builtIns?: string[];
-  /** Only transform files containing a `@jsxImportSource <value>` pragma. @default false */
-  requireImportSource?: string | false;
 }
 
-interface ResolvedOptions {
+interface Ctx {
   moduleName: string;
   wrapConditionals: boolean;
   preserveWhitespace: boolean;
   addSourceInfo: boolean;
-  staticMarker: string;
-  memoWrapper: string;
-  builtIns: string[];
-  requireImportSource: string | false;
-}
-
-interface FileState {
-  opts: ResolvedOptions;
   imports: Map<string, t.Identifier>;
-  skip: boolean;
 }
 
-interface ChildTransformResult {
-  expr: t.Expression;
-  dynamic: boolean;
-}
-
-function defaultAddSourceInfo(): boolean {
-  const envMode = process.env.BABEL_ENV ?? process.env.NODE_ENV;
-  return envMode === undefined ? true : envMode !== "production";
-}
-
-function resolveOptions(opts: AlloyJsxTransformOptions = {}): ResolvedOptions {
-  return {
-    moduleName: opts.moduleName ?? "@alloy-js/core/jsx-runtime",
-    wrapConditionals: opts.wrapConditionals ?? true,
-    preserveWhitespace: opts.preserveWhitespace ?? true,
-    addSourceInfo: opts.addSourceInfo ?? defaultAddSourceInfo(),
-    staticMarker: opts.staticMarker ?? "@once",
-    memoWrapper: opts.memoWrapper ?? "memo",
-    builtIns: opts.builtIns ?? [],
-    requireImportSource: opts.requireImportSource ?? false,
-  };
+function getCtx(state: PluginPass): Ctx {
+  let ctx = state.get("alloyCtx") as Ctx | undefined;
+  if (!ctx) {
+    const opts = (state.opts ?? {}) as AlloyJsxTransformOptions;
+    const env = process.env.BABEL_ENV ?? process.env.NODE_ENV;
+    ctx = {
+      moduleName: opts.moduleName ?? "@alloy-js/core/jsx-runtime",
+      wrapConditionals: opts.wrapConditionals ?? true,
+      preserveWhitespace: opts.preserveWhitespace ?? true,
+      addSourceInfo: opts.addSourceInfo ?? env !== "production",
+      imports: new Map(),
+    };
+    state.set("alloyCtx", ctx);
+  }
+  return ctx;
 }
 
 /**
@@ -72,493 +49,323 @@ function resolveOptions(opts: AlloyJsxTransformOptions = {}): ResolvedOptions {
  * calls (`createComponent`, `createIntrinsic`, `memo`, `mergeProps`).
  */
 export default function alloyJsxTransform(): PluginObject<PluginPass> {
-  const fileStates = new WeakMap<object, FileState>();
-
-  function getFileState(state: PluginPass): FileState {
-    let fs = fileStates.get(state.file);
-    if (!fs) {
-      fs = {
-        opts: resolveOptions(state.opts as AlloyJsxTransformOptions),
-        imports: new Map(),
-        skip: false,
-      };
-      fileStates.set(state.file, fs);
-    }
-    return fs;
-  }
-
-  function transformRootJSX(
+  const visitJSX = (
     path: NodePath<t.JSXElement | t.JSXFragment>,
     state: PluginPass,
-  ) {
-    const fileState = getFileState(state);
-    if (fileState.skip) return;
+  ) => {
     if ((path.node as { alloyCreated?: boolean }).alloyCreated) return;
-
+    const ctx = getCtx(state);
     const wrapThis = transformThis(path);
     const expr = path.isJSXFragment()
-      ? transformFragment(path, fileState)
-      : transformElement(path as NodePath<t.JSXElement>, fileState);
-
+      ? transformFragment(path, ctx)
+      : transformElement(path as NodePath<t.JSXElement>, ctx);
     path.replaceWith(wrapThis(expr));
-  }
+  };
 
   return {
     name: "Alloy JSX Runtime Transform",
     inherits:
       (SyntaxJSX as unknown as { default?: PluginObject["inherits"] })
         .default ?? (SyntaxJSX as unknown as PluginObject["inherits"]),
-    visitor: {
-      Program: {
-        enter(_path, state) {
-          const fileState = getFileState(state);
-          const requiredSource = fileState.opts.requireImportSource;
-          if (requiredSource) {
-            const comments = state.file.ast.comments ?? [];
-            const matched = comments.some((comment) => {
-              const pieces = comment.value.split("@jsxImportSource");
-              return pieces.length === 2 && pieces[1].trim() === requiredSource;
-            });
-            if (!matched) {
-              fileState.skip = true;
-            }
-          }
-        },
-      },
-      JSXElement: transformRootJSX,
-      JSXFragment: transformRootJSX,
-    },
+    visitor: { JSXElement: visitJSX, JSXFragment: visitJSX },
   };
 }
 
-function registerImport(
-  path: NodePath,
-  fileState: FileState,
-  name: string,
-): t.Identifier {
-  const key = `${fileState.opts.moduleName}:${name}`;
-  let id = fileState.imports.get(key);
+function helper(path: NodePath, ctx: Ctx, name: string): t.Identifier {
+  let id = ctx.imports.get(name);
   if (!id) {
-    id = addNamed(path, name, fileState.opts.moduleName, {
-      nameHint: `_$${name}`,
-    });
-    fileState.imports.set(key, id);
+    id = addNamed(path, name, ctx.moduleName, { nameHint: `_$${name}` });
+    ctx.imports.set(name, id);
   }
   return t.cloneNode(id);
 }
 
-function getTagName(node: t.JSXElement): string {
-  return jsxNameToString(node.openingElement.name);
-}
-
-function jsxNameToString(name: t.JSXOpeningElement["name"]): string {
-  if (t.isJSXMemberExpression(name)) {
-    return `${jsxNameToString(name.object)}.${name.property.name}`;
-  }
-  if (t.isJSXIdentifier(name)) {
-    return name.name;
-  }
-  return `${name.namespace.name}:${name.name.name}`;
-}
-
-function isComponentTag(tagName: string): boolean {
-  return Boolean(
-    (tagName[0] && tagName[0].toLowerCase() !== tagName[0]) ||
-    tagName.includes(".") ||
-    /[^a-zA-Z]/.test(tagName[0]),
+const getter = (
+  key: t.Identifier | t.StringLiteral,
+  body: t.Expression | t.BlockStatement,
+) =>
+  t.objectMethod(
+    "get",
+    key,
+    [],
+    t.isBlockStatement(body)
+      ? body
+      : t.blockStatement([t.returnStatement(body)]),
   );
-}
 
-function convertComponentIdentifier(
-  node: t.JSXOpeningElement["name"],
-): t.Expression {
-  if (t.isJSXIdentifier(node)) {
-    if (node.name === "this") return t.thisExpression();
-    if (t.isValidIdentifier(node.name)) return t.identifier(node.name);
-    return t.stringLiteral(node.name);
-  }
+const idOrStr = (name: string) =>
+  t.isValidIdentifier(name) ? t.identifier(name) : t.stringLiteral(name);
+
+function convertTag(node: t.JSXOpeningElement["name"]): t.Expression {
   if (t.isJSXMemberExpression(node)) {
-    const prop = convertComponentIdentifier(node.property);
+    const prop = convertTag(node.property);
     return t.memberExpression(
-      convertComponentIdentifier(node.object),
+      convertTag(node.object),
       prop,
       t.isStringLiteral(prop),
     );
   }
+  if (t.isJSXIdentifier(node)) {
+    return node.name === "this" ? t.thisExpression() : idOrStr(node.name);
+  }
   return t.stringLiteral(`${node.namespace.name}:${node.name.name}`);
 }
 
-function convertAttributeKey(name: t.JSXAttribute["name"]): {
-  key: t.Identifier | t.StringLiteral;
-  name: string;
-} {
-  if (t.isJSXIdentifier(name)) {
-    if (t.isValidIdentifier(name.name)) {
-      return { key: t.identifier(name.name), name: name.name };
-    }
-    return { key: t.stringLiteral(name.name), name: name.name };
-  }
-  const fullName = `${name.namespace.name}:${name.name.name}`;
-  return { key: t.stringLiteral(fullName), name: fullName };
+function isIntrinsicTag(name: t.JSXOpeningElement["name"]): string | null {
+  if (!t.isJSXIdentifier(name)) return null;
+  const n = name.name;
+  return n[0] && n[0] === n[0].toLowerCase() && /^[a-zA-Z]/.test(n[0])
+    ? n
+    : null;
 }
 
 function transformElement(
   path: NodePath<t.JSXElement>,
-  fileState: FileState,
+  ctx: Ctx,
 ): t.Expression {
-  const { opts } = fileState;
-  const tagName = getTagName(path.node);
-  const isComponent = isComponentTag(tagName);
-
-  let tagId: t.Expression = isComponent
-    ? convertComponentIdentifier(path.node.openingElement.name)
-    : t.stringLiteral(tagName);
-
-  if (
-    isComponent &&
-    t.isIdentifier(tagId) &&
-    opts.builtIns.includes(tagId.name) &&
-    !path.scope.hasBinding(tagId.name)
-  ) {
-    tagId = registerImport(path, fileState, tagId.name);
-  }
+  const intrinsic = isIntrinsicTag(path.node.openingElement.name);
+  const tagId = intrinsic
+    ? t.stringLiteral(intrinsic)
+    : convertTag(path.node.openingElement.name);
 
   const props: t.Expression[] = [];
-  let runningObject: (t.ObjectProperty | t.ObjectMethod)[] = [];
+  let objProps: (t.ObjectProperty | t.ObjectMethod)[] = [];
   let dynamicSpread = false;
   const hasChildren = path.node.children.length > 0;
 
   for (const attrPath of path.get("openingElement").get("attributes")) {
-    const attr = attrPath.node;
-    if (t.isJSXSpreadAttribute(attr)) {
-      if (runningObject.length > 0) {
-        props.push(t.objectExpression(runningObject));
-        runningObject = [];
+    if (attrPath.isJSXSpreadAttribute()) {
+      if (objProps.length > 0) {
+        props.push(t.objectExpression(objProps));
+        objProps = [];
       }
-      const argPath = (attrPath as NodePath<t.JSXSpreadAttribute>).get(
-        "argument",
-      );
-      if (isDynamic(argPath, fileState, { checkMember: true })) {
+      const argPath = attrPath.get("argument");
+      if (isDynamic(argPath, true, false)) {
         dynamicSpread = true;
         props.push(
-          isUnwrappableZeroArgCall(attr.argument)
-            ? attr.argument.callee
-            : t.arrowFunctionExpression([], attr.argument),
+          isUnwrappableCall(argPath.node)
+            ? argPath.node.callee
+            : t.arrowFunctionExpression([], argPath.node),
         );
       } else {
-        props.push(attr.argument);
+        props.push(argPath.node);
       }
       continue;
     }
 
-    const { key, name } = convertAttributeKey(attr.name);
+    const attr = attrPath as NodePath<t.JSXAttribute>;
+    const name = t.isJSXIdentifier(attr.node.name)
+      ? attr.node.name.name
+      : `${attr.node.name.namespace.name}:${attr.node.name.name.name}`;
     if (hasChildren && name === "children") continue;
 
-    const rawValue = attr.value;
-    if (rawValue === null || rawValue === undefined) {
-      runningObject.push(t.objectProperty(key, t.booleanLiteral(true)));
-    } else if (t.isStringLiteral(rawValue)) {
+    const key = idOrStr(name);
+    const valPath = attr.get("value");
+    if (!valPath.node) {
+      objProps.push(t.objectProperty(key, t.booleanLiteral(true)));
+    } else if (valPath.isStringLiteral()) {
       // Fresh StringLiteral avoids Babel re-emitting raw JSX entities.
-      runningObject.push(
-        t.objectProperty(key, t.stringLiteral(rawValue.value)),
-      );
-    } else if (t.isJSXExpressionContainer(rawValue)) {
-      const valuePath = (attrPath as NodePath<t.JSXAttribute>).get(
-        "value",
-      ) as NodePath<t.JSXExpressionContainer>;
-      const exprPath = valuePath.get("expression");
+      objProps.push(t.objectProperty(key, t.stringLiteral(valPath.node.value)));
+    } else if (valPath.isJSXExpressionContainer()) {
+      const exprPath = valPath.get("expression");
       if (exprPath.isJSXEmptyExpression()) continue;
-
       const expr = exprPath.node as t.Expression;
-      if (
-        isDynamic(exprPath, fileState, { checkMember: true, checkTags: true })
+      if (!isDynamic(exprPath, true, true)) {
+        objProps.push(t.objectProperty(key, expr));
+      } else if (
+        ctx.wrapConditionals &&
+        (t.isLogicalExpression(expr) || t.isConditionalExpression(expr))
       ) {
-        if (
-          opts.wrapConditionals &&
-          (t.isLogicalExpression(expr) || t.isConditionalExpression(expr))
-        ) {
-          const wrapped = transformCondition(
-            exprPath as NodePath<t.LogicalExpression | t.ConditionalExpression>,
-            fileState,
-          );
-          runningObject.push(
-            t.objectMethod(
-              "get",
-              key,
-              [],
-              t.blockStatement([
-                t.returnStatement(wrapped.body as t.Expression),
-              ]),
-            ),
-          );
-        } else if (
-          t.isCallExpression(expr) &&
-          expr.arguments.length === 0 &&
-          t.isArrowFunctionExpression(expr.callee) &&
-          expr.callee.params.length === 0
-        ) {
-          const body = t.isBlockStatement(expr.callee.body)
-            ? expr.callee.body
-            : t.blockStatement([t.returnStatement(expr.callee.body)]);
-          runningObject.push(t.objectMethod("get", key, [], body));
-        } else {
-          runningObject.push(
-            t.objectMethod(
-              "get",
-              key,
-              [],
-              t.blockStatement([t.returnStatement(expr)]),
-            ),
-          );
-        }
+        const fn = transformCondition(
+          exprPath as NodePath<t.LogicalExpression | t.ConditionalExpression>,
+          ctx,
+        );
+        objProps.push(getter(key, (fn as t.ArrowFunctionExpression).body));
+      } else if (
+        t.isCallExpression(expr) &&
+        expr.arguments.length === 0 &&
+        t.isArrowFunctionExpression(expr.callee) &&
+        expr.callee.params.length === 0
+      ) {
+        objProps.push(getter(key, expr.callee.body));
       } else {
-        runningObject.push(t.objectProperty(key, expr));
+        objProps.push(getter(key, expr));
       }
-    } else if (t.isJSXElement(rawValue) || t.isJSXFragment(rawValue)) {
-      const valuePath = (attrPath as NodePath<t.JSXAttribute>).get("value") as
-        | NodePath<t.JSXElement>
-        | NodePath<t.JSXFragment>;
-      const compiled = valuePath.isJSXFragment()
-        ? transformFragment(valuePath, fileState)
-        : transformElement(valuePath as NodePath<t.JSXElement>, fileState);
-      runningObject.push(
-        t.objectMethod(
-          "get",
-          key,
-          [],
-          t.blockStatement([t.returnStatement(compiled)]),
-        ),
-      );
     }
   }
 
-  const childResult = transformElementChildren(path.get("children"), fileState);
-  if (childResult) {
-    if (childResult.dynamic) {
-      const body = t.isArrowFunctionExpression(childResult.expr)
-        ? childResult.expr.body
-        : childResult.expr;
-      runningObject.push(
-        t.objectMethod(
-          "get",
-          t.identifier("children"),
-          [],
-          t.isBlockStatement(body)
-            ? body
-            : t.blockStatement([t.returnStatement(body)]),
-        ),
-      );
-    } else {
-      runningObject.push(
-        t.objectProperty(t.identifier("children"), childResult.expr),
-      );
-    }
-  }
-
-  if (runningObject.length > 0 || props.length === 0) {
-    props.push(t.objectExpression(runningObject));
+  const childrenProp = transformElementChildren(path.get("children"), ctx);
+  if (childrenProp) objProps.push(childrenProp);
+  if (objProps.length > 0 || props.length === 0) {
+    props.push(t.objectExpression(objProps));
   }
 
   const propsExpr =
     props.length > 1 || dynamicSpread
-      ? t.callExpression(registerImport(path, fileState, "mergeProps"), props)
+      ? t.callExpression(helper(path, ctx, "mergeProps"), props)
       : props[0];
 
   const args: t.Expression[] = [tagId, propsExpr];
-  if (isComponent && opts.addSourceInfo && path.node.loc?.start) {
-    args.push(createSourceInfoNode(path.node.loc));
+  if (!intrinsic && ctx.addSourceInfo && path.node.loc?.start) {
+    args.push(
+      t.objectExpression([
+        t.objectProperty(
+          t.identifier("fileName"),
+          t.memberExpression(
+            t.metaProperty(t.identifier("import"), t.identifier("meta")),
+            t.identifier("url"),
+          ),
+        ),
+        t.objectProperty(
+          t.identifier("lineNumber"),
+          t.numericLiteral(path.node.loc.start.line),
+        ),
+        t.objectProperty(
+          t.identifier("columnNumber"),
+          t.numericLiteral(path.node.loc.start.column + 1),
+        ),
+      ]),
+    );
   }
 
   return t.callExpression(
-    registerImport(
-      path,
-      fileState,
-      isComponent ? "createComponent" : "createIntrinsic",
-    ),
+    helper(path, ctx, intrinsic ? "createIntrinsic" : "createComponent"),
     args,
   );
 }
 
-function transformElementChildren(
+function collectChildren(
   children: NodePath<t.JSXElement["children"][number]>[],
-  fileState: FileState,
-): ChildTransformResult | undefined {
-  const { preserveWhitespace } = fileState.opts;
-  const filtered = filterChildren(children, preserveWhitespace);
-  if (filtered.length === 0) return undefined;
-
-  const nonEmpty: (
-    | { kind: "text"; text: string; node: t.JSXText }
-    | { kind: "path"; path: NodePath<t.JSXElement["children"][number]> }
+  ctx: Ctx,
+  componentChild: boolean,
+) {
+  const items: (
+    | { text: string; node: t.JSXText }
+    | { path: NodePath<t.JSXElement["children"][number]> }
   )[] = [];
 
-  for (const childPath of filtered) {
-    if (childPath.isJSXText()) {
-      const text = preserveWhitespace
-        ? childPath.node.value
-        : trimWhitespace(childPath.node.value);
-      if (text.length > 0) {
-        nonEmpty.push({ kind: "text", text, node: childPath.node });
-      }
-    } else {
-      nonEmpty.push({ kind: "path", path: childPath });
-    }
-  }
-
-  if (nonEmpty.length === 0) return undefined;
-
-  const multi = nonEmpty.length > 1;
-  let dynamic = false;
-  const pathNodes: t.Node[] = [];
-  const transformed: t.Expression[] = [];
-
-  for (const item of nonEmpty) {
-    if (item.kind === "text") {
-      pathNodes.push(item.node);
-      transformed.push(t.stringLiteral(item.text));
-    } else {
-      const child = transformChild(item.path, fileState, {
-        componentChild: true,
-        wrapMemo: multi,
-      });
-      if (child) {
-        dynamic = dynamic || child.dynamic;
-        pathNodes.push(item.path.node);
-        transformed.push(child.expr);
-      }
-    }
-  }
-
-  if (transformed.length === 0) return undefined;
-
-  if (transformed.length === 1) {
-    const first = transformed[0];
-    const firstNode = pathNodes[0];
-    if (
-      !t.isJSXExpressionContainer(firstNode) &&
-      !t.isJSXSpreadChild(firstNode) &&
-      !t.isJSXText(firstNode)
+  for (const child of children) {
+    if (child.isJSXText()) {
+      const raw = String(child.node.extra?.raw ?? child.node.value);
+      if (!ctx.preserveWhitespace && /^[\r\n]\s*$/.test(raw)) continue;
+      const text = ctx.preserveWhitespace
+        ? child.node.value
+        : trimWhitespace(child.node.value);
+      if (text.length > 0) items.push({ text, node: child.node });
+    } else if (
+      !child.isJSXExpressionContainer() ||
+      !child.get("expression").isJSXEmptyExpression()
     ) {
-      return { expr: t.arrowFunctionExpression([], first), dynamic: true };
+      items.push({ path: child });
     }
-    return { expr: first, dynamic };
   }
 
-  return {
-    expr: t.arrowFunctionExpression([], t.arrayExpression(transformed)),
-    dynamic: true,
-  };
+  const wrapMemo = !componentChild || items.length > 1;
+  const exprs: t.Expression[] = [];
+  const nodes: t.Node[] = [];
+  let dynamic = false;
+
+  for (const item of items) {
+    if ("text" in item) {
+      nodes.push(item.node);
+      exprs.push(t.stringLiteral(item.text));
+      continue;
+    }
+    const child = transformChild(item.path, ctx, componentChild, wrapMemo);
+    if (child) {
+      dynamic ||= child.dynamic;
+      nodes.push(item.path.node);
+      exprs.push(child.expr);
+    }
+  }
+
+  return { exprs, nodes, dynamic };
 }
 
-function transformFragment(
-  path: NodePath<t.JSXFragment>,
-  fileState: FileState,
-): t.ArrayExpression {
-  const { preserveWhitespace } = fileState.opts;
-  const filtered = filterChildren(path.get("children"), preserveWhitespace);
-  const elements: t.Expression[] = [];
+function transformElementChildren(
+  children: NodePath<t.JSXElement["children"][number]>[],
+  ctx: Ctx,
+) {
+  const { exprs, nodes, dynamic } = collectChildren(children, ctx, true);
+  if (exprs.length === 0) return undefined;
 
-  for (const childPath of filtered) {
-    if (childPath.isJSXText()) {
-      const text = preserveWhitespace
-        ? childPath.node.value
-        : trimWhitespace(childPath.node.value);
-      if (text.length > 0) {
-        elements.push(t.stringLiteral(text));
-      }
-    } else {
-      const child = transformChild(childPath, fileState, {
-        componentChild: false,
-        wrapMemo: true,
-      });
-      if (child) {
-        elements.push(child.expr);
-      }
-    }
+  const key = t.identifier("children");
+  if (exprs.length > 1) return getter(key, t.arrayExpression(exprs));
+
+  const [first] = exprs;
+  const isNodeTag =
+    !t.isJSXExpressionContainer(nodes[0]) &&
+    !t.isJSXSpreadChild(nodes[0]) &&
+    !t.isJSXText(nodes[0]);
+  if (dynamic || isNodeTag) {
+    return getter(key, t.isArrowFunctionExpression(first) ? first.body : first);
   }
+  return t.objectProperty(key, first);
+}
 
-  return t.arrayExpression(elements);
+function transformFragment(path: NodePath<t.JSXFragment>, ctx: Ctx) {
+  return t.arrayExpression(
+    collectChildren(path.get("children"), ctx, false).exprs,
+  );
 }
 
 function transformChild(
   path: NodePath<t.JSXElement["children"][number]>,
-  fileState: FileState,
-  info: { componentChild: boolean; wrapMemo: boolean },
-): ChildTransformResult | undefined {
+  ctx: Ctx,
+  componentChild: boolean,
+  wrapMemo: boolean,
+): { expr: t.Expression; dynamic: boolean } | undefined {
   if (path.isJSXElement()) {
-    return { expr: transformElement(path, fileState), dynamic: false };
+    return { expr: transformElement(path, ctx), dynamic: false };
   }
   if (path.isJSXFragment()) {
-    return { expr: transformFragment(path, fileState), dynamic: false };
+    return { expr: transformFragment(path, ctx), dynamic: false };
   }
-  if (path.isJSXExpressionContainer()) {
-    const exprPath = path.get("expression");
-    if (exprPath.isJSXEmptyExpression()) return undefined;
-    const expr = exprPath.node as t.Expression;
-
-    if (
-      !isDynamic(exprPath, fileState, {
-        checkMember: true,
-        checkTags: info.componentChild,
-      })
-    ) {
-      return { expr, dynamic: false };
-    }
-
-    let wrapped: t.Expression;
-    if (
-      fileState.opts.wrapConditionals &&
-      (t.isLogicalExpression(expr) || t.isConditionalExpression(expr))
-    ) {
-      wrapped = transformCondition(
-        exprPath as NodePath<t.LogicalExpression | t.ConditionalExpression>,
-        fileState,
-      );
-    } else if (!info.componentChild && isUnwrappableZeroArgCall(expr)) {
-      wrapped = expr.callee;
-    } else {
-      wrapped = t.arrowFunctionExpression([], expr);
-    }
-
-    return {
-      expr: info.wrapMemo ? wrapInMemo(path, fileState, wrapped) : wrapped,
-      dynamic: true,
-    };
+  if (!path.isJSXExpressionContainer() && !path.isJSXSpreadChild()) {
+    return undefined;
   }
-  if (path.isJSXSpreadChild()) {
-    const exprPath = path.get("expression");
-    if (!isDynamic(exprPath, fileState, { checkMember: true })) {
-      return { expr: exprPath.node, dynamic: false };
-    }
-    const wrapped = t.arrowFunctionExpression([], exprPath.node);
-    return {
-      expr: info.wrapMemo ? wrapInMemo(path, fileState, wrapped) : wrapped,
-      dynamic: true,
-    };
+
+  const exprPath = path.get("expression");
+  if (exprPath.isJSXEmptyExpression()) return undefined;
+  const expr = exprPath.node as t.Expression;
+  const isContainer = path.isJSXExpressionContainer();
+
+  if (!isDynamic(exprPath, true, componentChild && isContainer)) {
+    return { expr, dynamic: false };
   }
-  return undefined;
+
+  let wrapped: t.Expression;
+  if (
+    isContainer &&
+    ctx.wrapConditionals &&
+    (t.isLogicalExpression(expr) || t.isConditionalExpression(expr))
+  ) {
+    wrapped = transformCondition(
+      exprPath as NodePath<t.LogicalExpression | t.ConditionalExpression>,
+      ctx,
+    );
+  } else if (isContainer && !componentChild && isUnwrappableCall(expr)) {
+    wrapped = expr.callee;
+  } else {
+    wrapped = t.arrowFunctionExpression([], expr);
+  }
+
+  if (!wrapMemo) return { expr: wrapped, dynamic: true };
+
+  const args: t.Expression[] = [wrapped];
+  if (ctx.addSourceInfo) {
+    const name = describeExpression(
+      t.isArrowFunctionExpression(wrapped) ? wrapped.body : wrapped,
+    );
+    if (name) args.push(t.booleanLiteral(false), t.stringLiteral(name));
+  }
+  return {
+    expr: t.callExpression(helper(path, ctx, "memo"), args),
+    dynamic: true,
+  };
 }
 
-function wrapInMemo(
-  path: NodePath,
-  fileState: FileState,
-  expr: t.Expression,
-): t.Expression {
-  const { memoWrapper, addSourceInfo } = fileState.opts;
-  if (!memoWrapper) return expr;
-
-  const args: t.Expression[] = [expr];
-  if (addSourceInfo) {
-    const target = t.isArrowFunctionExpression(expr) ? expr.body : expr;
-    const name = describeExpression(target);
-    if (name) {
-      args.push(t.booleanLiteral(false), t.stringLiteral(name));
-    }
-  }
-  return t.callExpression(registerImport(path, fileState, memoWrapper), args);
-}
-
-function isUnwrappableZeroArgCall(
+function isUnwrappableCall(
   expr: t.Expression,
 ): expr is t.CallExpression & { callee: t.Expression } {
   return (
@@ -571,224 +378,130 @@ function isUnwrappableZeroArgCall(
   );
 }
 
+function isDynamicNode(
+  path: NodePath<t.Node | null>,
+  checkMember: boolean,
+  checkTags: boolean,
+): boolean {
+  const node = path.node;
+  if (!node) return false;
+  if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) return true;
+  if (checkMember) {
+    if (t.isMemberExpression(node)) {
+      const isNsImport =
+        t.isIdentifier(node.object) &&
+        (!node.computed ||
+          !isDynamic(
+            (path as NodePath<t.MemberExpression>).get("property"),
+            checkMember,
+            checkTags,
+          )) &&
+        path.scope
+          .getBinding(node.object.name)
+          ?.path.isImportNamespaceSpecifier();
+      return !isNsImport;
+    }
+    if (
+      t.isOptionalMemberExpression(node) ||
+      t.isSpreadElement(node) ||
+      (t.isBinaryExpression(node) && node.operator === "in")
+    ) {
+      return true;
+    }
+  }
+  return (
+    checkTags &&
+    (t.isJSXElement(node) ||
+      (t.isJSXFragment(node) && node.children.length > 0))
+  );
+}
+
 function isDynamic(
   path: NodePath<t.Node | null>,
-  fileState: FileState,
-  options: { checkMember?: boolean; checkTags?: boolean },
+  checkMember: boolean,
+  checkTags: boolean,
 ): boolean {
-  const { checkMember = false, checkTags = false } = options;
-  const expr = path.node;
-  if (!expr || t.isFunction(expr)) return false;
-
-  if (
-    expr.leadingComments &&
-    expr.leadingComments[0] &&
-    expr.leadingComments[0].value.trim() === fileState.opts.staticMarker
-  ) {
-    expr.leadingComments.shift();
+  const node = path.node;
+  if (!node || t.isFunction(node)) return false;
+  if (node.leadingComments?.[0]?.value.trim() === "@once") {
+    node.leadingComments.shift();
     return false;
   }
-
-  if (t.isCallExpression(expr) || t.isOptionalCallExpression(expr)) {
-    return true;
-  }
-
-  if (checkMember && t.isMemberExpression(expr)) {
-    const object = expr.object;
-    if (
-      t.isIdentifier(object) &&
-      (!expr.computed ||
-        !isDynamic(
-          (path as NodePath<t.MemberExpression>).get("property"),
-          fileState,
-          options,
-        ))
-    ) {
-      const binding = path.scope.getBinding(object.name);
-      if (binding && binding.path.isImportNamespaceSpecifier()) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  if (
-    checkMember &&
-    (t.isOptionalMemberExpression(expr) ||
-      t.isSpreadElement(expr) ||
-      (t.isBinaryExpression(expr) && expr.operator === "in"))
-  ) {
-    return true;
-  }
-
-  if (
-    checkTags &&
-    (t.isJSXElement(expr) ||
-      (t.isJSXFragment(expr) && expr.children.length > 0))
-  ) {
-    return true;
-  }
+  if (isDynamicNode(path, checkMember, checkTags)) return true;
 
   let dynamic = false;
   path.traverse({
-    Function(p) {
-      if (p.isObjectMethod() && p.node.computed) {
-        if (isDynamic(p.get("key"), fileState, options)) {
+    enter(p: NodePath) {
+      if (p.isFunction()) {
+        if (
+          p.isObjectMethod() &&
+          p.node.computed &&
+          isDynamic(p.get("key"), checkMember, checkTags)
+        ) {
           dynamic = true;
           p.stop();
         }
-      }
-      p.skip();
-    },
-    CallExpression(p) {
-      dynamic = true;
-      p.stop();
-    },
-    OptionalCallExpression(p) {
-      dynamic = true;
-      p.stop();
-    },
-    MemberExpression(p) {
-      if (checkMember) {
-        dynamic = true;
-        p.stop();
-      }
-    },
-    OptionalMemberExpression(p) {
-      if (checkMember) {
-        dynamic = true;
-        p.stop();
-      }
-    },
-    SpreadElement(p) {
-      if (checkMember) {
-        dynamic = true;
-        p.stop();
-      }
-    },
-    BinaryExpression(p) {
-      if (checkMember && p.node.operator === "in") {
-        dynamic = true;
-        p.stop();
-      }
-    },
-    JSXElement(p) {
-      if (checkTags) {
-        dynamic = true;
-        p.stop();
-      } else {
         p.skip();
-      }
-    },
-    JSXFragment(p) {
-      if (checkTags && p.node.children.length > 0) {
+      } else if (isDynamicNode(p, checkMember, checkTags)) {
         dynamic = true;
         p.stop();
-      } else {
+      } else if (!checkTags && (p.isJSXElement() || p.isJSXFragment())) {
         p.skip();
       }
     },
   });
-
   return dynamic;
 }
 
 function transformCondition(
   path: NodePath<t.LogicalExpression | t.ConditionalExpression>,
-  fileState: FileState,
-): t.ArrowFunctionExpression;
-function transformCondition(
-  path: NodePath<t.LogicalExpression | t.ConditionalExpression>,
-  fileState: FileState,
-  deep: true,
-): t.Expression;
-function transformCondition(
-  path: NodePath<t.LogicalExpression | t.ConditionalExpression>,
-  fileState: FileState,
+  ctx: Ctx,
   deep = false,
 ): t.Expression {
   const expr = path.node;
-  const memoWrapTest = (test: t.Expression): t.Expression => {
+  const memoTest = (test: t.Expression) => {
     const cond = t.isBinaryExpression(test)
       ? test
       : t.unaryExpression("!", t.unaryExpression("!", test, true), true);
-    const fn = t.arrowFunctionExpression([], cond);
-    const wrapped = fileState.opts.memoWrapper
-      ? t.callExpression(
-          registerImport(path, fileState, fileState.opts.memoWrapper),
-          [fn],
-        )
-      : fn;
-    return t.callExpression(wrapped, []);
+    return t.callExpression(
+      t.callExpression(helper(path, ctx, "memo"), [
+        t.arrowFunctionExpression([], cond),
+      ]),
+      [],
+    );
   };
 
   if (
     t.isConditionalExpression(expr) &&
-    (isDynamic(path.get("consequent"), fileState, { checkTags: true }) ||
-      isDynamic(path.get("alternate"), fileState, { checkTags: true }))
+    (isDynamic(path.get("consequent"), false, true) ||
+      isDynamic(path.get("alternate"), false, true)) &&
+    isDynamic(path.get("test"), true, false)
   ) {
-    if (isDynamic(path.get("test"), fileState, { checkMember: true })) {
-      expr.test = memoWrapTest(expr.test);
-      if (
-        t.isConditionalExpression(expr.consequent) ||
-        t.isLogicalExpression(expr.consequent)
-      ) {
-        expr.consequent = transformCondition(
-          path.get("consequent") as NodePath<
-            t.LogicalExpression | t.ConditionalExpression
-          >,
-          fileState,
-          true,
-        );
-      }
-      if (
-        t.isConditionalExpression(expr.alternate) ||
-        t.isLogicalExpression(expr.alternate)
-      ) {
-        expr.alternate = transformCondition(
-          path.get("alternate") as NodePath<
-            t.LogicalExpression | t.ConditionalExpression
-          >,
-          fileState,
-          true,
-        );
+    expr.test = memoTest(expr.test);
+    for (const branch of ["consequent", "alternate"] as const) {
+      const b = path.get(branch);
+      if (b.isConditionalExpression() || b.isLogicalExpression()) {
+        expr[branch] = transformCondition(b, ctx, true);
       }
     }
   } else if (t.isLogicalExpression(expr)) {
-    let nextPath: NodePath<t.LogicalExpression> =
-      path as NodePath<t.LogicalExpression>;
-    // Handle top-level `||`, e.g. `cond && <A /> || <B />`
+    let cur = path as NodePath<t.LogicalExpression>;
     while (
-      nextPath.node.operator !== "&&" &&
-      t.isLogicalExpression(nextPath.node.left)
+      cur.node.operator !== "&&" &&
+      cur.get("left").isLogicalExpression()
     ) {
-      nextPath = nextPath.get("left") as NodePath<t.LogicalExpression>;
+      cur = cur.get("left") as NodePath<t.LogicalExpression>;
     }
     if (
-      nextPath.node.operator === "&&" &&
-      isDynamic(nextPath.get("right"), fileState, { checkTags: true }) &&
-      isDynamic(nextPath.get("left"), fileState, { checkMember: true })
+      cur.node.operator === "&&" &&
+      isDynamic(cur.get("right"), false, true) &&
+      isDynamic(cur.get("left"), true, false)
     ) {
-      nextPath.node.left = memoWrapTest(nextPath.node.left);
+      cur.node.left = memoTest(cur.node.left);
     }
   }
 
   return deep ? expr : t.arrowFunctionExpression([], expr);
-}
-
-function getTargetFunctionParent(
-  path: NodePath,
-  parent: ReturnType<NodePath["scope"]["getFunctionParent"]>,
-) {
-  let current = path.scope.getFunctionParent();
-  while (
-    current &&
-    current !== parent &&
-    current.path.isArrowFunctionExpression()
-  ) {
-    current = current.path.parentPath.scope.getFunctionParent();
-  }
-  return current;
 }
 
 function transformThis(
@@ -797,47 +510,37 @@ function transformThis(
   const parent = path.scope.getFunctionParent();
   let thisId: t.Identifier | undefined;
 
-  const ensureThisId = (subPath: NodePath) => {
-    thisId ??= subPath.scope.generateUidIdentifier("self$");
-    return thisId;
-  };
-
-  const replaceJSXThis = (subPath: NodePath<t.JSXElement>) => {
-    let source: NodePath = subPath.get("openingElement").get("name");
-    while (source.isJSXMemberExpression()) {
-      source = source.get("object");
+  const sameThis = (p: NodePath) => {
+    let cur = p.scope.getFunctionParent();
+    while (cur && cur !== parent && cur.path.isArrowFunctionExpression()) {
+      cur = cur.path.parentPath.scope.getFunctionParent();
     }
-    if (
-      source.isJSXIdentifier() &&
-      source.node.name === "this" &&
-      getTargetFunctionParent(subPath, parent) === parent
-    ) {
-      const id = ensureThisId(subPath);
-      source.replaceWith(t.jsxIdentifier(id.name));
-      if (subPath.node.closingElement) {
-        subPath.node.closingElement.name = t.cloneNode(
-          subPath.node.openingElement.name,
-        );
+    return cur === parent;
+  };
+  const getId = (p: NodePath) =>
+    (thisId ??= p.scope.generateUidIdentifier("self$"));
+
+  const replaceJSXThis = (el: NodePath<t.JSXElement>) => {
+    let src: NodePath = el.get("openingElement").get("name");
+    while (src.isJSXMemberExpression()) src = src.get("object");
+    if (src.isJSXIdentifier() && src.node.name === "this" && sameThis(el)) {
+      src.replaceWith(t.jsxIdentifier(getId(el).name));
+      if (el.node.closingElement) {
+        el.node.closingElement.name = t.cloneNode(el.node.openingElement.name);
       }
     }
   };
 
-  if (path.isJSXElement()) {
-    replaceJSXThis(path);
-  }
-
+  if (path.isJSXElement()) replaceJSXThis(path);
   path.traverse({
-    ThisExpression(subPath) {
-      if (getTargetFunctionParent(subPath, parent) === parent) {
-        subPath.replaceWith(t.cloneNode(ensureThisId(subPath)));
-      }
+    ThisExpression(p) {
+      if (sameThis(p)) p.replaceWith(t.cloneNode(getId(p)));
     },
     JSXElement: replaceJSXThis,
   });
 
   return (node) => {
     if (!thisId) return node;
-
     const decl = t.variableDeclaration("const", [
       t.variableDeclarator(thisId, t.thisExpression()),
     ]);
@@ -852,24 +555,11 @@ function transformThis(
         break;
       }
     }
-
-    if (!inClassField) {
-      if (
-        parent &&
-        parent.block.type !== "ClassMethod" &&
-        t.isBlockStatement((parent.block as t.Function).body)
-      ) {
-        parent.push({ id: thisId, init: t.thisExpression(), kind: "const" });
-        return node;
-      }
-
-      const stmt = path.getStatementParent();
-      if (stmt && stmt.parentPath?.isBlockParent()) {
-        stmt.insertBefore(decl);
-        return node;
-      }
+    const stmt = !inClassField ? path.getStatementParent() : null;
+    if (stmt?.parentPath?.isBlockParent()) {
+      stmt.insertBefore(decl);
+      return node;
     }
-
     return t.callExpression(
       t.arrowFunctionExpression(
         [],
@@ -878,25 +568,6 @@ function transformThis(
       [],
     );
   };
-}
-
-function filterChildren(
-  children: NodePath<t.JSXElement["children"][number]>[],
-  preserveWhitespace: boolean,
-): NodePath<t.JSXElement["children"][number]>[] {
-  return children.filter(({ node }) => {
-    if (
-      t.isJSXExpressionContainer(node) &&
-      t.isJSXEmptyExpression(node.expression)
-    ) {
-      return false;
-    }
-    if (!preserveWhitespace && t.isJSXText(node)) {
-      const raw = String(node.extra?.raw ?? node.value);
-      if (/^[\r\n]\s*$/.test(raw)) return false;
-    }
-    return true;
-  });
 }
 
 function trimWhitespace(text: string): string {
@@ -911,67 +582,48 @@ function trimWhitespace(text: string): string {
   return out.replace(/\s+/g, " ");
 }
 
-function createSourceInfoNode(loc: t.SourceLocation): t.ObjectExpression {
-  const importMetaUrl = t.memberExpression(
-    t.metaProperty(t.identifier("import"), t.identifier("meta")),
-    t.identifier("url"),
-  );
-  return t.objectExpression([
-    t.objectProperty(t.identifier("fileName"), importMetaUrl),
-    t.objectProperty(
-      t.identifier("lineNumber"),
-      t.numericLiteral(loc.start.line),
-    ),
-    t.objectProperty(
-      t.identifier("columnNumber"),
-      t.numericLiteral(loc.start.column + 1),
-    ),
-  ]);
-}
-
 function describeExpression(node: t.Node, depth = 0): string | null {
   if (depth > 4) return "…";
-  if (t.isIdentifier(node)) return node.name;
-  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+  let out: string | null = null;
+  if (t.isIdentifier(node)) {
+    out = node.name;
+  } else if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
     const obj = describeExpression(node.object, depth + 1);
-    if (!obj) return null;
-    if (node.computed) {
-      const prop = t.isIdentifier(node.property)
-        ? node.property.name
-        : t.isStringLiteral(node.property)
-          ? node.property.value
-          : t.isNumericLiteral(node.property)
-            ? String(node.property.value)
-            : "…";
-      return truncName(`${obj}[${prop}]`);
+    if (obj) {
+      const prop = node.computed
+        ? t.isIdentifier(node.property)
+          ? node.property.name
+          : t.isStringLiteral(node.property)
+            ? node.property.value
+            : t.isNumericLiteral(node.property)
+              ? String(node.property.value)
+              : "…"
+        : t.isIdentifier(node.property)
+          ? node.property.name
+          : "?";
+      out = node.computed ? `${obj}[${prop}]` : `${obj}.${prop}`;
     }
-    const propName = t.isIdentifier(node.property) ? node.property.name : "?";
-    return truncName(`${obj}.${propName}`);
-  }
-  if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+  } else if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
     const callee = describeExpression(node.callee, depth + 1);
-    return callee ? truncName(`${callee}(…)`) : null;
-  }
-  if (t.isConditionalExpression(node)) {
+    if (callee) out = `${callee}(…)`;
+  } else if (t.isConditionalExpression(node)) {
     const test = describeExpression(node.test, depth + 1);
-    return test ? truncName(`${test} ? …`) : null;
-  }
-  if (t.isLogicalExpression(node)) {
+    if (test) out = `${test} ? …`;
+  } else if (t.isLogicalExpression(node)) {
     const left = describeExpression(node.left, depth + 1);
-    return left ? truncName(`${left} ${node.operator} …`) : null;
-  }
-  if (t.isTemplateLiteral(node)) return "template";
-  if (t.isArrowFunctionExpression(node) || t.isFunctionExpression(node)) {
+    if (left) out = `${left} ${node.operator} …`;
+  } else if (t.isTemplateLiteral(node)) {
+    out = "template";
+  } else if (
+    t.isArrowFunctionExpression(node) ||
+    t.isFunctionExpression(node)
+  ) {
     const body = t.isBlockStatement(node.body)
       ? null
       : describeExpression(node.body, depth + 1);
-    return body ? truncName(`() => ${body}`) : null;
+    if (body) out = `() => ${body}`;
   }
-  return null;
-}
-
-function truncName(s: string | null): string | null {
-  return s != null && s.length > MAX_EXPR_NAME_LEN
-    ? s.slice(0, MAX_EXPR_NAME_LEN - 1) + "…"
-    : s;
+  return out && out.length > MAX_EXPR_NAME_LEN
+    ? out.slice(0, MAX_EXPR_NAME_LEN - 1) + "…"
+    : out;
 }

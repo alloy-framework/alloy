@@ -1,15 +1,16 @@
-import type { ApiFunction } from "../../model/index.js";
+import type { SignatureReflection } from "typedoc";
+
 import { Excerpt, MdxSection, TsDoc } from "../stc/index.js";
 
 export interface FunctionReturnProps {
-  fn: ApiFunction;
+  sig: SignatureReflection;
 }
 
 export function FunctionReturn(props: FunctionReturnProps) {
+  const returnsTag = props.sig.comment?.getTag("@returns");
+
   return MdxSection({ title: "Returns" }).children(
-    Excerpt({ excerpt: props.fn.returnTypeExcerpt, context: props.fn }),
-    props.fn.tsdocComment &&
-      props.fn.tsdocComment.returnsBlock &&
-      TsDoc({ node: props.fn.tsdocComment.returnsBlock, context: props.fn }),
+    Excerpt({ type: props.sig.type }),
+    returnsTag && TsDoc({ parts: returnsTag.content, context: props.sig }),
   );
 }

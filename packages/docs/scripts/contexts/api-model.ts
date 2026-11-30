@@ -1,5 +1,5 @@
 import { createContext, type ComponentContext } from "@alloy-js/core";
+import type { ProjectReflection } from "typedoc";
 
-import type { ApiModel } from "../model/index.js";
-
-export const ApiModelContext: ComponentContext<ApiModel> = createContext();
+export const ApiModelContext: ComponentContext<ProjectReflection> =
+  createContext();

@@ -1,45 +1,45 @@
 import { code, mapJoin, useContext } from "@alloy-js/core";
+import {
+  Reflection,
+  type CommentDisplayPart,
+  type DeclarationReflection,
+  type ProjectReflection,
+  type SignatureReflection,
+} from "typedoc";
 
 import { ApiModelContext } from "../contexts/api-model.js";
-import type {
-  ApiItem,
-  DocBlock,
-  DocLinkTag,
-  DocParagraph,
-} from "../model/index.js";
+import {
+  getComment,
+  getPackageName,
+  resolveTsDocLink,
+  splitSeeParts,
+} from "../utils.js";
 import { MdxSection, TsDoc } from "./stc/index.js";
 
 export interface SeeAlsoProps {
-  type: ApiItem;
+  type: DeclarationReflection | SignatureReflection;
   splitContexts?: boolean;
 }
 
 export function SeeAlso(props: SeeAlsoProps) {
-  if (
-    !props.type.tsdocComment ||
-    props.type.tsdocComment.seeBlocks.length === 0
-  ) {
-    return "";
-  }
+  const seeTags = getComment(props.type)?.getTags("@see") ?? [];
+  if (seeTags.length === 0) return "";
 
-  const apiModel = useContext(ApiModelContext)!;
-  const contextsProvided: DocBlock[] = [];
-  const seeBlocks: DocBlock[] = [];
+  const project = useContext(ApiModelContext)!;
+  const currentPkgName = getPackageName(props.type);
+  const contextsProvided: CommentDisplayPart[][] = [];
+  const seeBlocks: CommentDisplayPart[][] = [];
 
-  for (const seeBlock of props.type.tsdocComment.seeBlocks) {
-    const contextLink = props.splitContexts
-      ? getSingleLinkTag(seeBlock)
-      : undefined;
-    if (contextLink?.referenceId !== undefined) {
-      const resolvedType = apiModel.resolveReference(contextLink.referenceId);
-
-      if (resolvedType && resolvedType.displayName.indexOf("Context") > -1) {
-        contextsProvided.push(seeBlock);
+  for (const seeTag of seeTags) {
+    for (const parts of splitSeeParts(seeTag.content)) {
+      const target = props.splitContexts
+        ? getLeadingLinkTarget(parts, currentPkgName, project)
+        : undefined;
+      if (target && target.name.includes("Context")) {
+        contextsProvided.push(parts);
       } else {
-        seeBlocks.push(seeBlock);
+        seeBlocks.push(parts);
       }
-    } else {
-      seeBlocks.push(seeBlock);
     }
   }
 
@@ -48,11 +48,9 @@ export function SeeAlso(props: SeeAlsoProps) {
     MdxSection({ title: "Contexts provided" }).children(
       mapJoin(
         () => contextsProvided,
-        (seeBlock) => {
-          return code`
-          * ${TsDoc({ node: seeBlock, context: props.type })}
-        `;
-        },
+        (parts) => code`
+          * ${TsDoc({ parts, context: props.type })}
+        `,
       ),
     );
 
@@ -61,28 +59,29 @@ export function SeeAlso(props: SeeAlsoProps) {
     MdxSection({ title: "See also" }).children(
       mapJoin(
         () => seeBlocks,
-        (seeBlock) => {
-          return code`
-          * ${TsDoc({ node: seeBlock, context: props.type })}
-        `;
-        },
+        (parts) => code`
+          * ${TsDoc({ parts, context: props.type })}
+        `,
       ),
     );
 
   return [contextsProvidedList, seeAlsoList];
 }
 
-function getSingleLinkTag(seeBlock: DocBlock): DocLinkTag | undefined {
-  if (seeBlock.content.nodes.length !== 1) return undefined;
-  const first = seeBlock.content.nodes[0];
-  if (first.kind !== "Paragraph") return undefined;
-  const significant = (first as DocParagraph).nodes.filter(
-    (n) =>
-      n.kind !== "SoftBreak" &&
-      !(n.kind === "PlainText" && "text" in n && String(n.text).trim() === ""),
-  );
-  if (significant[0]?.kind === "LinkTag") {
-    return significant[0] as DocLinkTag;
+function getLeadingLinkTarget(
+  parts: CommentDisplayPart[],
+  currentPkgName: string | undefined,
+  project: ProjectReflection,
+): Reflection | undefined {
+  const first = parts.find((p) => !(p.kind === "text" && p.text.trim() === ""));
+  if (!first || first.kind !== "inline-tag" || first.tag !== "@link") {
+    return undefined;
+  }
+  if (first.target instanceof Reflection) {
+    return first.target;
+  }
+  if (typeof first.target !== "string") {
+    return resolveTsDocLink(first.text, currentPkgName, project);
   }
   return undefined;
 }

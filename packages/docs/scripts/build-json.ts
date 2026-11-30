@@ -8,7 +8,13 @@ import {
   type OutputDirectory,
 } from "@alloy-js/core";
 import { Output, SourceDirectory } from "@alloy-js/core/stc";
-import { Application, normalizePath } from "typedoc";
+import {
+  Application,
+  DeclarationReflection,
+  ReflectionKind,
+  type ProjectReflection,
+  type SomeType,
+} from "typedoc";
 
 import {
   ComponentDoc,
@@ -21,24 +27,13 @@ import {
 import { ApiModelContext } from "./contexts/api-model.js";
 import { ContentRootDir } from "./contexts/content-root-dir.js";
 import { ImportPathContext } from "./contexts/import-path.js";
-import {
-  ApiItemKind,
-  createApiModelFromTypedoc,
-  ExcerptTokenKind,
-  type ApiClass,
-  type ApiFunction,
-  type ApiInterface,
-  type ApiItem,
-  type ApiModel,
-  type ApiTypeAlias,
-  type ApiVariable,
-} from "./model/index.js";
+import { getSignatures } from "./utils.js";
 
 const rootDir = resolve(import.meta.dirname, "../src/content/docs");
 const docPath = resolve(rootDir, "reference");
 const repoRoot = resolve(import.meta.dirname, "../../..");
 
-// Step 1: Run TypeDoc programmatically to extract reflection data
+// Step 1: Run TypeDoc programmatically to extract live reflection data
 console.time("typedoc");
 const app = await Application.bootstrapWithPlugins({
   options: resolve(repoRoot, "typedoc.json"),
@@ -48,18 +43,8 @@ const project = await app.convert();
 if (!project) {
   throw new Error("TypeDoc failed to convert the project.");
 }
-const projectJson = app.serializer.projectToObject(
-  project,
-  normalizePath(repoRoot),
-);
 console.timeEnd("typedoc");
 
-// Step 2: Convert TypeDoc reflections into our documentation model
-console.time("loadModel");
-const apiModel = createApiModelFromTypedoc(projectJson);
-console.timeEnd("loadModel");
-
-// Step 3: Query the model (same logic as before)
 export type DocumentationApi =
   | FunctionApi
   | VariableApi
@@ -69,32 +54,32 @@ export type DocumentationApi =
 
 export interface FunctionApi {
   kind: "function";
-  functions: ApiFunction[];
+  fn: DeclarationReflection;
 }
 
 export interface VariableApi {
   kind: "variable";
-  variable: ApiVariable;
+  variable: DeclarationReflection;
 }
 
 export interface ComponentApi {
   kind: "component";
-  componentFunction: ApiFunction;
-  componentProps: ApiInterface[];
+  componentFunction: DeclarationReflection;
+  componentProps: DeclarationReflection[];
 }
 
 export interface ContextApi {
   kind: "context";
   name: string;
-  contextVariable: ApiVariable;
-  contextInterface: ApiItem | string;
-  contextAccessor?: ApiFunction;
-  contextFactory?: ApiFunction;
+  contextVariable: DeclarationReflection;
+  contextInterface: DeclarationReflection | string;
+  contextAccessor?: DeclarationReflection;
+  contextFactory?: DeclarationReflection;
 }
 
 export interface TypeApi {
   kind: "type";
-  type: ApiInterface | ApiTypeAlias | ApiClass;
+  type: DeclarationReflection;
 }
 
 interface PackageStructure {
@@ -105,11 +90,6 @@ interface PackageStructure {
   types: TypeApi[];
 }
 
-interface DocumentationStructure {
-  packages: Record<string, PackageStructure>;
-}
-
-// Additional entry points within packages (e.g., @alloy-js/core/testing)
 interface EntryPoint {
   parentPackage: string;
   importPath: string;
@@ -117,20 +97,9 @@ interface EntryPoint {
   record: PackageStructure;
 }
 
+// Step 2: Classify reflections into doc categories
 console.time("queryApis");
-const apis = queryApis(apiModel);
-// Handle the core/testing entry point
-const entryPoints: EntryPoint[] = [];
-const corePackage = apiModel.packages.get("core");
-const testingMembers = corePackage?.entryPoints.get("testing");
-if (testingMembers && testingMembers.length > 0) {
-  entryPoints.push({
-    parentPackage: "core",
-    importPath: "@alloy-js/core/testing",
-    subdirectory: "testing",
-    record: queryMembers(testingMembers, apiModel),
-  });
-}
+const { packages, entryPoints } = queryProject(project);
 console.timeEnd("queryApis");
 
 function renderPackageRecord(record: PackageStructure) {
@@ -153,12 +122,13 @@ function renderPackageRecord(record: PackageStructure) {
   ];
 }
 
+// Step 3: Render MDX with Alloy and write to disk
 console.time("render");
 const sfs = render(
   Output({ basePath: docPath }).children(
-    stc(ApiModelContext.Provider)({ value: apiModel }).children(
+    stc(ApiModelContext.Provider)({ value: project }).children(
       stc(ContentRootDir.Provider)({ value: rootDir }).children(
-        Object.entries(apis.packages).map(([name, record]) => {
+        Object.entries(packages).map(([name, record]) => {
           const pkgEntryPoints = entryPoints.filter(
             (ep) => ep.parentPackage === name,
           );
@@ -201,17 +171,46 @@ function writeSourceFiles(sfs: OutputDirectory) {
 
 // --- Query logic ---
 
-function queryApis(model: ApiModel): DocumentationStructure {
-  const apis: DocumentationStructure = { packages: {} };
+function queryProject(project: ProjectReflection): {
+  packages: Record<string, PackageStructure>;
+  entryPoints: EntryPoint[];
+} {
+  const packages: Record<string, PackageStructure> = {};
+  const entryPoints: EntryPoint[] = [];
 
-  for (const [name, pkg] of model.packages) {
-    apis.packages[name] = queryMembers(pkg.members, model);
+  for (const pkgReflection of project.children ?? []) {
+    if (pkgReflection.kind !== ReflectionKind.Module) continue;
+    const shortName = pkgReflection.name.replace(/^@alloy-js\//, "");
+
+    const children = pkgReflection.children ?? [];
+    const subModules = children.filter((c) => c.kind === ReflectionKind.Module);
+
+    if (subModules.length > 0) {
+      // Multi-entrypoint package: main entry point has name "".
+      const mainModule = subModules.find((m) => m.name === "");
+      packages[shortName] = queryMembers(mainModule?.children ?? []);
+
+      if (pkgReflection.name === "@alloy-js/core") {
+        const testingModule = subModules.find((m) => m.name === "testing");
+        if (testingModule?.children?.length) {
+          entryPoints.push({
+            parentPackage: "core",
+            importPath: "@alloy-js/core/testing",
+            subdirectory: "testing",
+            record: queryMembers(testingModule.children),
+          });
+        }
+      }
+    } else {
+      // Single-entrypoint package (e.g. @alloy-js/python): exports are direct children.
+      packages[shortName] = queryMembers(children);
+    }
   }
 
-  return apis;
+  return { packages, entryPoints };
 }
 
-function queryMembers(members: ApiItem[], model: ApiModel): PackageStructure {
+function queryMembers(members: DeclarationReflection[]): PackageStructure {
   const packageRecord: PackageStructure = {
     contexts: [],
     functions: [],
@@ -222,170 +221,168 @@ function queryMembers(members: ApiItem[], model: ApiModel): PackageStructure {
 
   // Phase 1: discover contexts
   const contextsByName = new Map<string, ContextApi>();
-  const contextApis = new Set<ApiItem>();
-  const propTypes = new Set<ApiItem>();
+  const contextApis = new Set<DeclarationReflection>();
+  const propTypes = new Set<DeclarationReflection>();
 
   for (const member of members) {
-    if (member.kind === ApiItemKind.Variable) {
-      const variable = member as ApiVariable;
-      const nameMatch = variable.displayName.match(/(\w+)Context/);
-      if (!nameMatch) continue;
+    if (member.kind !== ReflectionKind.Variable) continue;
+    const nameMatch = member.name.match(/(\w+)Context/);
+    if (!nameMatch) continue;
 
-      const contextName = nameMatch[1];
-      // Check if the variable type references ComponentContext
-      const typeExcerpt = variable.variableTypeExcerpt;
-      const hasComponentContext = typeExcerpt.spannedTokens.some(
-        (t) =>
-          t.kind === ExcerptTokenKind.Reference &&
-          t.text === "ComponentContext",
-      );
-      if (!hasComponentContext) continue;
+    if (
+      member.type?.type !== "reference" ||
+      member.type.name !== "ComponentContext"
+    ) {
+      continue;
+    }
 
-      // Find the type argument (context interface)
-      const refToken = typeExcerpt.spannedTokens.find(
-        (t) =>
-          t.kind === ExcerptTokenKind.Reference &&
-          t.text !== "ComponentContext",
-      );
+    const contextName = nameMatch[1];
+    const typeArg = member.type.typeArguments?.[0];
+    let contextInterface: DeclarationReflection | string;
+    if (
+      typeArg?.type === "reference" &&
+      typeArg.reflection instanceof DeclarationReflection
+    ) {
+      contextInterface = typeArg.reflection;
+    } else {
+      contextInterface = typeArg ? typeArg.toString() : "unknown";
+    }
 
-      let contextInterface: ApiItem | string;
-      if (refToken?.referenceId) {
-        const resolved = model.resolveReference(refToken.referenceId);
-        contextInterface = resolved ?? refToken.text;
-      } else {
-        // Primitive or inline type
-        const typeText = typeExcerpt.text;
-        const match = typeText.match(/ComponentContext<(.+)>/);
-        contextInterface = match ? match[1] : "unknown";
-      }
+    const record: ContextApi = {
+      kind: "context",
+      name: contextName,
+      contextVariable: member,
+      contextInterface,
+    };
 
-      const record: ContextApi = {
-        kind: "context",
-        name: contextName,
-        contextInterface,
-        contextVariable: variable,
-      };
-
-      packageRecord.contexts.push(record);
-      contextsByName.set(contextName, record);
-      contextApis.add(variable);
-      if (
-        typeof contextInterface !== "string" &&
-        contextInterface.displayName === variable.displayName
-      ) {
-        contextApis.add(contextInterface);
-      }
+    packageRecord.contexts.push(record);
+    contextsByName.set(contextName, record);
+    contextApis.add(member);
+    if (
+      typeof contextInterface !== "string" &&
+      contextInterface.name === member.name
+    ) {
+      contextApis.add(contextInterface);
     }
   }
 
-  // Phase 2: collect functions, components, variables
+  // Phase 2: collect functions, components, variables, and enums
   for (const member of members) {
     if (contextApis.has(member)) continue;
 
-    switch (member.kind) {
-      case ApiItemKind.Function: {
-        const fn = member as ApiFunction;
-        if (fn.displayName.startsWith("use")) {
-          const contextName = fn.displayName.slice(3);
-          const contextRecord = contextsByName.get(contextName);
-          if (contextRecord) {
-            contextRecord.contextAccessor = fn;
-            continue;
-          }
-        }
+    const isCallable =
+      member.kind === ReflectionKind.Function ||
+      (member.kind === ReflectionKind.Variable &&
+        getSignatures(member).length > 0);
 
-        const contextFactoryMatch =
-          fn.displayName.match(/^create(\w+)Context$/);
-        if (contextFactoryMatch) {
-          const contextRecord = contextsByName.get(contextFactoryMatch[1]);
-          if (contextRecord) {
-            contextRecord.contextFactory = fn;
-            continue;
-          }
+    if (isCallable) {
+      if (member.name.startsWith("use")) {
+        const contextRecord = contextsByName.get(member.name.slice(3));
+        if (contextRecord) {
+          contextRecord.contextAccessor = member;
+          continue;
         }
-
-        if (fn.overloadIndex > 1) continue;
-
-        if (isComponent(fn)) {
-          const componentPropTypes = findComponentPropTypes(fn, model);
-          for (const pt of componentPropTypes) {
-            propTypes.add(pt);
-          }
-          packageRecord.components.push({
-            kind: "component",
-            componentFunction: fn,
-            componentProps: componentPropTypes,
-          });
-        } else {
-          const fns = fn.getMergedSiblings() as ApiFunction[];
-          packageRecord.functions.push({
-            kind: "function",
-            functions: fns,
-          });
-        }
-        break;
       }
-      case ApiItemKind.Variable:
-        packageRecord.variables.push({
-          kind: "variable",
-          variable: member as ApiVariable,
+
+      const contextFactoryMatch = member.name.match(/^create(\w+)Context$/);
+      if (contextFactoryMatch) {
+        const contextRecord = contextsByName.get(contextFactoryMatch[1]);
+        if (contextRecord) {
+          contextRecord.contextFactory = member;
+          continue;
+        }
+      }
+
+      if (isComponent(member)) {
+        const componentPropTypes = findComponentPropTypes(member);
+        for (const pt of componentPropTypes) {
+          propTypes.add(pt);
+        }
+        packageRecord.components.push({
+          kind: "component",
+          componentFunction: member,
+          componentProps: componentPropTypes,
         });
-        break;
+      } else {
+        packageRecord.functions.push({
+          kind: "function",
+          fn: member,
+        });
+      }
+    } else if (
+      member.kind === ReflectionKind.Variable ||
+      member.kind === ReflectionKind.Enum
+    ) {
+      packageRecord.variables.push({
+        kind: "variable",
+        variable: member,
+      });
     }
   }
 
-  // Phase 3: collect types
+  // Phase 3: collect interfaces, type aliases, and classes
   for (const member of members) {
     if (contextApis.has(member) || propTypes.has(member)) continue;
     switch (member.kind) {
-      case ApiItemKind.Interface:
-      case ApiItemKind.TypeAlias:
-      case ApiItemKind.Class:
+      case ReflectionKind.Interface:
+      case ReflectionKind.TypeAlias:
+      case ReflectionKind.Class:
         packageRecord.types.push({
           kind: "type",
-          type: member as ApiInterface | ApiTypeAlias | ApiClass,
+          type: member,
         });
+        break;
     }
   }
 
   return packageRecord;
 }
 
-function isComponent(fn: ApiFunction) {
-  return fn.fileUrlPath && fn.fileUrlPath.indexOf("components") > -1;
+function isComponent(fn: DeclarationReflection): boolean {
+  const fileName = fn.sources?.[0]?.fileName;
+  return Boolean(fileName && fileName.includes("components"));
 }
 
 function findComponentPropTypes(
-  fn: ApiFunction,
-  model: ApiModel,
-): ApiInterface[] {
-  if (fn.parameters.length === 0) return [];
+  fn: DeclarationReflection,
+): DeclarationReflection[] {
+  const firstParam = getSignatures(fn)[0]?.parameters?.[0];
+  if (!firstParam?.type || firstParam.type.type !== "reference") return [];
 
-  const propsParam = fn.parameters[0];
-  const refToken = propsParam.parameterTypeExcerpt.spannedTokens.find(
-    (t) => t.kind === ExcerptTokenKind.Reference,
-  );
-  if (!refToken?.referenceId) return [];
+  const resolved = firstParam.type.reflection;
+  if (!(resolved instanceof DeclarationReflection)) return [];
 
-  const resolved = model.resolveReference(refToken.referenceId);
-  if (!resolved) return [];
-
-  if (resolved.kind === ApiItemKind.Interface) {
-    return [resolved as ApiInterface];
-  } else if (resolved.kind === ApiItemKind.TypeAlias) {
-    // Type alias - look for interfaces it references
-    const ta = resolved as ApiTypeAlias;
-    const result: ApiInterface[] = [];
-    for (const token of ta.typeExcerpt.spannedTokens) {
-      if (token.kind !== ExcerptTokenKind.Reference) continue;
-      if (!token.referenceId) continue;
-      const ref = model.resolveReference(token.referenceId);
-      if (ref && ref.kind === ApiItemKind.Interface) {
-        result.push(ref as ApiInterface);
-      }
-    }
-    return result;
+  if (resolved.kind === ReflectionKind.Interface) {
+    return [resolved];
+  }
+  if (resolved.kind === ReflectionKind.TypeAlias && resolved.type) {
+    const interfaces: DeclarationReflection[] = [];
+    collectReferencedInterfaces(resolved.type, interfaces);
+    return interfaces;
   }
 
   return [];
+}
+
+function collectReferencedInterfaces(
+  type: SomeType,
+  out: DeclarationReflection[],
+): void {
+  switch (type.type) {
+    case "reference":
+      if (
+        type.reflection instanceof DeclarationReflection &&
+        type.reflection.kind === ReflectionKind.Interface &&
+        !out.includes(type.reflection)
+      ) {
+        out.push(type.reflection);
+      }
+      break;
+    case "union":
+    case "intersection":
+      for (const t of type.types) {
+        collectReferencedInterfaces(t, out);
+      }
+      break;
+  }
 }

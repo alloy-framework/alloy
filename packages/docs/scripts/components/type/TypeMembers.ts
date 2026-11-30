@@ -1,11 +1,6 @@
 import { code, mapJoin, type Children } from "@alloy-js/core";
+import { ReflectionKind, type DeclarationReflection } from "typedoc";
 
-import {
-  ApiItemKind,
-  type ApiClass,
-  type ApiInterface,
-  type HeritageType,
-} from "../../model/index.js";
 import {
   Excerpt,
   InterfaceMembers,
@@ -14,23 +9,21 @@ import {
 } from "../stc/index.js";
 
 export interface TypeMembersProps {
-  type: ApiInterface | ApiClass;
+  type: DeclarationReflection;
 }
 
 export function TypeMembers(props: TypeMembersProps) {
   let extendsInfo: Children = "";
 
-  const extendsTypes: HeritageType[] =
-    props.type.kind === ApiItemKind.Class
-      ? (props.type as ApiClass).extendsType
-        ? [(props.type as ApiClass).extendsType!]
-        : []
-      : (props.type as ApiInterface).extendsTypes.slice();
+  const extendsTypes =
+    props.type.kind === ReflectionKind.Class
+      ? (props.type.extendedTypes?.slice(0, 1) ?? [])
+      : (props.type.extendedTypes ?? []);
 
   if (extendsTypes.length > 0) {
     const extendsItems = mapJoin(
       () => extendsTypes,
-      (type) => Excerpt({ excerpt: type.excerpt, context: props.type }),
+      (type) => Excerpt({ type }),
       { joiner: "," },
     );
 
@@ -38,6 +31,6 @@ export function TypeMembers(props: TypeMembersProps) {
   }
   return MdxSection({ title: "Members" }).children(
     extendsInfo && MdxParagraph().children(extendsInfo),
-    InterfaceMembers({ iface: props.type as ApiInterface }),
+    InterfaceMembers({ iface: props.type }),
   );
 }

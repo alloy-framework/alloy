@@ -29,14 +29,7 @@ import { Reference as ReferenceJsx } from "../Reference.js";
 import { Remarks as RemarksJsx } from "../Remarks.js";
 import { SeeAlso as SeeAlsoJsx } from "../SeeAlso.js";
 import { Summary as SummaryJsx } from "../Summary.js";
-import {
-  TsDocCodeSpan as TsDocCodeSpanJsx,
-  TsDoc as TsDocJsx,
-  TsDocLinkTag as TsDocLinkTagJsx,
-  TsDocParagraph as TsDocParagraphJsx,
-  TsDocPlainText as TsDocPlainTextJsx,
-  TsDocSection as TsDocSectionJsx,
-} from "../TsDoc.js";
+import { TsDoc as TsDocJsx } from "../TsDoc.js";
 import { TypeDoc as TypeDocJsx } from "../type/TypeDoc.js";
 import { TypeMembers as TypeMembersJsx } from "../type/TypeMembers.js";
 import { VariableDoc as VariableDocJsx } from "../variable/VariableDoc.js";
@@ -48,11 +41,6 @@ export const MdxSourceFile = stc(MdxSourceFileJsx);
 export const TsDoc = stc(TsDocJsx);
 export const Reference = stc(ReferenceJsx);
 export const PackageDocs = stc(PackageDocsJsx);
-export const TsDocParagraph = stc(TsDocParagraphJsx);
-export const TsDocPlainText = stc(TsDocPlainTextJsx);
-export const TsDocSection = stc(TsDocSectionJsx);
-export const TsDocLinkTag = stc(TsDocLinkTagJsx);
-export const TsDocCodeSpan = stc(TsDocCodeSpanJsx);
 export const ComponentProps = stc(ComponentPropsJsx);
 export const InterfaceMembers = stc(InterfaceMembersJsx);
 export const Remarks = stc(RemarksJsx);

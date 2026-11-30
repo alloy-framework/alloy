@@ -1,13 +1,13 @@
 import { type Children } from "@alloy-js/core";
 import { SourceFile } from "@alloy-js/core/stc";
+import { DeclarationReflection } from "typedoc";
 
-import type { ApiItem } from "../model/index.js";
 import { Reference } from "./Reference.js";
 import { DocDeclaration, Frontmatter } from "./stc/index.js";
 
 export type DeclarationDescriptor =
-  | ApiItem
-  | { name: string; apiItem: ApiItem };
+  | DeclarationReflection
+  | { name: string; apiItem: DeclarationReflection };
 
 export interface DocSourceFileProps {
   children?: Children;
@@ -24,9 +24,9 @@ export function DocSourceFile(props: DocSourceFileProps) {
         : [props.declares];
 
   const declarations = descriptors.map((descriptor) => {
-    if (isApiItem(descriptor)) {
+    if (descriptor instanceof DeclarationReflection) {
       return DocDeclaration({
-        name: descriptor.displayName,
+        name: descriptor.name,
         apiItem: descriptor,
       });
     } else {
@@ -45,15 +45,5 @@ export function DocSourceFile(props: DocSourceFileProps) {
     declarations,
     Frontmatter({ title: props.title }),
     props.children,
-  );
-}
-
-function isApiItem(type: unknown): type is ApiItem {
-  return (
-    typeof type === "object" &&
-    type !== null &&
-    "kind" in type &&
-    "displayName" in type &&
-    !("apiItem" in type)
   );
 }

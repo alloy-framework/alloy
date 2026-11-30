@@ -1,146 +1,143 @@
 import { code, join, type Children } from "@alloy-js/core";
+import { ReflectionKind, type DeclarationReflection } from "typedoc";
 
 import {
-  ApiItemKind,
-  type ApiCallSignature,
-  type ApiConstructor,
-  type ApiFunction,
-  type ApiIndexSignature,
-  type ApiInterface,
-  type ApiItem,
-  type ApiMethod,
-  type ApiProperty,
-  type ApiPropertySignature,
-} from "../model/index.js";
-import { flattenedMembers, mdxEscape } from "../utils.js";
+  flattenedMembers,
+  formatParameters,
+  formatType,
+  getComment,
+  getPropertyType,
+  mdxEscape,
+} from "../utils.js";
 import { Excerpt, TsDoc } from "./stc/index.js";
 
 export interface InterfaceMembersProps {
-  iface: ApiInterface;
+  iface: DeclarationReflection;
   flatten?: boolean;
 }
 export function InterfaceMembers(props: InterfaceMembersProps) {
-  let members: ApiItem[];
-  if (props.flatten) {
-    members = flattenedMembers(props.iface);
-  } else {
-    members = props.iface.members.filter((m) => !m.isInherited);
-  }
+  const members = props.flatten
+    ? flattenedMembers(props.iface)
+    : (props.iface.children ?? []).filter((m) => !m.inheritedFrom);
 
-  const rows = members.map((member) => {
+  const rows: Children[] = [];
+
+  for (const member of members) {
     switch (member.kind) {
-      case ApiItemKind.PropertySignature:
-      case ApiItemKind.Property: {
-        const prop = member as ApiPropertySignature | ApiProperty;
-        const isProtected = prop.isProtected;
-        const summary: Children = prop.tsdocComment?.summarySection
+      case ReflectionKind.Property:
+      case ReflectionKind.Accessor: {
+        const isProtected = Boolean(member.flags.isProtected);
+        const comment = getComment(member);
+        const summary: Children = comment?.summary.length
           ? TsDoc({
-              node: prop.tsdocComment.summarySection,
-              context: prop,
+              parts: comment.summary,
+              context: member,
               inline: true,
             })
           : "";
-        const remarks: Children = prop.tsdocComment?.remarksBlock
+        const remarksTag = comment?.getTag("@remarks");
+        const remarks: Children = remarksTag
           ? TsDoc({
-              node: prop.tsdocComment.remarksBlock,
-              context: prop,
+              parts: remarksTag.content,
+              context: member,
               inline: true,
             })
           : "";
         const sep: Children = summary && remarks ? " " : "";
-        return code`
+        rows.push(code`
           <tr>
-            <td class="api-name">${isProtected ? `<Badge text="protected" variant="caution" size="small" /> ` : ""}${prop.name}</td>
-            <td class="api-type">${prop.isOptional ? `<Badge text="optional" variant="note" size="small" /> ` : ""}${Excerpt({ excerpt: prop.propertyTypeExcerpt, context: member })}</td>
+            <td class="api-name">${isProtected ? `<Badge text="protected" variant="caution" size="small" /> ` : ""}${member.name}</td>
+            <td class="api-type">${member.flags.isOptional ? `<Badge text="optional" variant="note" size="small" /> ` : ""}${Excerpt({ type: getPropertyType(member) })}</td>
             <td>${summary}${sep}${remarks}</td>
           </tr>
-        `;
+        `);
+        break;
       }
-      case ApiItemKind.MethodSignature:
-      case ApiItemKind.Method: {
-        const method = member as ApiFunction | ApiMethod;
-        const isProtected = method.isProtected;
-        const sig = mdxEscape(
-          `(${method.parameters
-            .map((param) => `${param.name}: ${param.parameterTypeExcerpt.text}`)
-            .join(", ")}) => ${method.returnTypeExcerpt.text}`,
+      case ReflectionKind.Method: {
+        const sig = member.signatures?.[0];
+        const isProtected = Boolean(member.flags.isProtected);
+        const sigText = mdxEscape(
+          `(${formatParameters(sig?.parameters)}) => ${sig?.type ? formatType(sig.type) : "void"}`,
         );
-        const summary: Children = method.tsdocComment?.summarySection
+        const comment = getComment(member);
+        const summary: Children = comment?.summary.length
           ? TsDoc({
-              node: method.tsdocComment.summarySection,
-              context: method,
+              parts: comment.summary,
+              context: member,
               inline: true,
             })
           : "";
-        return code`
+        rows.push(code`
           <tr>
-            <td class="api-name">${isProtected ? `<Badge text="protected" variant="caution" size="small" /> ` : ""}${method.name}</td>
-            <td class="api-type">${sig}</td>
+            <td class="api-name">${isProtected ? `<Badge text="protected" variant="caution" size="small" /> ` : ""}${member.name}</td>
+            <td class="api-type">${sigText}</td>
             <td>${summary}</td>
           </tr>
-        `;
+        `);
+        break;
       }
-      case ApiItemKind.CallSignature: {
-        const callSig = member as ApiCallSignature;
-        const sig = mdxEscape(
-          `(${callSig.parameters
-            .map((param) => `${param.name}: ${param.parameterTypeExcerpt.text}`)
-            .join(", ")}) => ${callSig.returnTypeExcerpt.text}`,
-        );
-        const summary: Children = callSig.tsdocComment?.summarySection
+      case ReflectionKind.Constructor: {
+        const sig = member.signatures?.[0];
+        const sigText = mdxEscape(`(${formatParameters(sig?.parameters)})`);
+        const comment = getComment(member);
+        const summary: Children = comment?.summary.length
           ? TsDoc({
-              node: callSig.tsdocComment.summarySection,
-              context: callSig,
+              parts: comment.summary,
+              context: member,
               inline: true,
             })
           : "";
-        return code`
-          <tr>
-            <td class="api-name">Call signature</td>
-            <td class="api-type">${sig}</td>
-            <td>${summary}</td>
-          </tr>
-        `;
-      }
-      case ApiItemKind.Constructor: {
-        const ctor = member as ApiConstructor;
-        const sig = mdxEscape(
-          `(${ctor.parameters.map((p) => `${p.name}: ${p.parameterTypeExcerpt.text}`).join(", ")})`,
-        );
-        const summary: Children = ctor.tsdocComment?.summarySection
-          ? TsDoc({
-              node: ctor.tsdocComment.summarySection,
-              context: ctor,
-              inline: true,
-            })
-          : "";
-        return code`
+        rows.push(code`
           <tr>
             <td class="api-name">constructor</td>
-            <td class="api-type">${sig}</td>
+            <td class="api-type">${sigText}</td>
             <td>${summary}</td>
           </tr>
-        `;
-      }
-      case ApiItemKind.IndexSignature: {
-        const indexer = member as ApiIndexSignature;
-        const summary: Children = indexer.tsdocComment?.summarySection
-          ? TsDoc({
-              node: indexer.tsdocComment.summarySection,
-              context: indexer,
-              inline: true,
-            })
-          : "";
-        return code`
-          <tr>
-            <td class="api-name">Indexer</td>
-            <td class="api-type">${Excerpt({ excerpt: indexer.excerpt, context: indexer })}</td>
-            <td>${summary}</td>
-          </tr>
-        `;
+        `);
+        break;
       }
     }
-  });
+  }
+
+  for (const callSig of props.iface.signatures ?? []) {
+    if (callSig.kind !== ReflectionKind.CallSignature) continue;
+    if (!props.flatten && callSig.inheritedFrom) continue;
+    const sigText = mdxEscape(
+      `(${formatParameters(callSig.parameters)}) => ${callSig.type ? formatType(callSig.type) : "void"}`,
+    );
+    const summary: Children = callSig.comment?.summary.length
+      ? TsDoc({
+          parts: callSig.comment.summary,
+          context: callSig,
+          inline: true,
+        })
+      : "";
+    rows.push(code`
+      <tr>
+        <td class="api-name">Call signature</td>
+        <td class="api-type">${sigText}</td>
+        <td>${summary}</td>
+      </tr>
+    `);
+  }
+
+  for (const indexer of props.iface.indexSignatures ?? []) {
+    if (!props.flatten && indexer.inheritedFrom) continue;
+    const summary: Children = indexer.comment?.summary.length
+      ? TsDoc({
+          parts: indexer.comment.summary,
+          context: indexer,
+          inline: true,
+        })
+      : "";
+    rows.push(code`
+      <tr>
+        <td class="api-name">Indexer</td>
+        <td class="api-type">[${mdxEscape(formatParameters(indexer.parameters))}]: ${Excerpt({ type: indexer.type })}</td>
+        <td>${summary}</td>
+      </tr>
+    `);
+  }
 
   return code`
     <table class="api-members">

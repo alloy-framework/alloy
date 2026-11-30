@@ -1,5 +1,5 @@
 import type { VariableApi } from "../../build-json.js";
-import { cleanExcerpt } from "../../utils.js";
+import { cleanExcerpt, formatVariableDeclaration } from "../../utils.js";
 import {
   Code,
   DocSourceFile,
@@ -16,9 +16,8 @@ export interface VariableDocProps {
 
 export function VariableDoc(props: VariableDocProps) {
   const apiVariable = props.variable.variable;
-
-  const title = props.variable.variable.displayName;
-  const excerptText = cleanExcerpt(apiVariable.excerpt.text);
+  const title = apiVariable.name;
+  const excerptText = cleanExcerpt(formatVariableDeclaration(apiVariable));
 
   return DocSourceFile({ title, declares: apiVariable }).children(
     Summary({ type: apiVariable }),

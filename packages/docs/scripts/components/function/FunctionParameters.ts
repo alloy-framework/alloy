@@ -1,28 +1,28 @@
 import { code, mapJoin, type Children } from "@alloy-js/core";
+import type { SignatureReflection } from "typedoc";
 
-import type { ApiFunction, Parameter } from "../../model/index.js";
-import { mdxEscape } from "../../utils.js";
+import { formatType, isOptionalParam, mdxEscape } from "../../utils.js";
 import { MdxSection, TsDoc } from "../stc/index.js";
 
 export interface FunctionParametersProps {
-  fn: ApiFunction;
+  sig: SignatureReflection;
 }
 
 export function FunctionParameters(props: FunctionParametersProps) {
   const params = mapJoin(
-    () => props.fn.parameters as Parameter[],
+    () => props.sig.parameters ?? [],
     (param) => {
-      const summary: Children = param.tsdocParamBlock
+      const summary: Children = param.comment?.summary.length
         ? TsDoc({
-            node: param.tsdocParamBlock,
-            context: props.fn,
+            parts: param.comment.summary,
+            context: props.sig,
             inline: true,
           })
         : "";
       return code`
         <tr>
-          <td class="api-name">${param.isRest ? "..." : ""}${param.name}</td>
-          <td class="api-type">${param.isOptional ? `<Badge text="optional" variant="note" size="small" /> ` : ""}${mdxEscape(param.parameterTypeExcerpt.text)}</td>
+          <td class="api-name">${param.flags.isRest ? "..." : ""}${param.name}</td>
+          <td class="api-type">${isOptionalParam(param) ? `<Badge text="optional" variant="note" size="small" /> ` : ""}${mdxEscape(formatType(param.type))}</td>
           <td>${summary}</td>
         </tr>
       `;

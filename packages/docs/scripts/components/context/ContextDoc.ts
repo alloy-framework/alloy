@@ -32,7 +32,7 @@ export function ContextDoc(props: ContextDocProps) {
   }
   if (
     typeof contextInterface !== "string" &&
-    contextInterface.displayName === contextVariable.displayName
+    contextInterface.name === contextVariable.name
   ) {
     declares.push({
       name: title + " interface",

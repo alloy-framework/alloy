@@ -18,10 +18,8 @@
     "@alloy-js/csharp": "workspace:~",
     "@alloy-js/rollup-plugin": "workspace:~",
     "@alloy-js/typescript": "workspace:~",
-    "@rollup/plugin-typescript": "catalog:",
     "@types/node": "catalog:",
     "cli-table3": "catalog:",
-    "concurrently": "catalog:",
     "listr2": "catalog:",
     "typescript": "catalog:"
   },

@@ -24,7 +24,7 @@
     "validate-html-nesting": "catalog:"
   },
   "peerDependencies": {
-    "@babel/core": "^7.24.7"
+    "@babel/core": "^8.0.0"
   },
   "devDependencies": {
     "@babel/core": "^8.0.1",

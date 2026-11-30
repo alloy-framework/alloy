@@ -60,9 +60,6 @@ catalogs:
     '@types/diff-match-patch':
       specifier: ^1.0.36
       version: 1.0.36
-    '@types/js-yaml':
-      specifier: ^4.0.9
-      version: 4.0.9
     '@types/node':
       specifier: ^26.1.1
       version: 26.1.1
@@ -129,9 +126,6 @@ catalogs:
     html-entities:
       specifier: 2.6.0
       version: 2.6.0
-    js-yaml:
-      specifier: ^5.2.1
-      version: 5.2.1
     listr2:
       specifier: ^10.2.1
       version: 10.2.2
@@ -458,9 +452,6 @@ importers:
       concurrently:
         specifier: 'catalog:'
         version: 10.0.3
-      js-yaml:
-        specifier: 'catalog:'
-        version: 5.2.1
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -470,6 +461,9 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 4.1.10(@types/node@26.1.1)(vite@8.1.5(@types/node@26.1.1)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0))
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.0
 
   packages/csharp:
     dependencies:
@@ -501,24 +495,21 @@ importers:
       '@rollup/plugin-typescript':
         specifier: 'catalog:'
         version: 12.3.0(rollup@4.62.2)(tslib@2.8.1)(typescript@7.0.2)
-      '@types/js-yaml':
-        specifier: 'catalog:'
-        version: 4.0.9
       '@types/node':
         specifier: 'catalog:'
         version: 26.1.1
       concurrently:
         specifier: 'catalog:'
         version: 10.0.3
-      js-yaml:
-        specifier: 'catalog:'
-        version: 5.2.1
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
         version: 4.1.10(@types/node@26.1.1)(vite@8.1.5(@types/node@26.1.1)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.0))
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.0
 
   packages/devtools:
     dependencies:
@@ -829,9 +820,6 @@ importers:
       '@rollup/plugin-typescript':
         specifier: 'catalog:'
         version: 12.3.0(rollup@4.62.2)(tslib@2.8.1)(typescript@7.0.2)
-      '@types/js-yaml':
-        specifier: 'catalog:'
-        version: 4.0.9
       '@types/node':
         specifier: 'catalog:'
         version: 26.1.1
@@ -841,9 +829,6 @@ importers:
       fast-xml-parser:
         specifier: 'catalog:'
         version: 5.10.1
-      js-yaml:
-        specifier: 'catalog:'
-        version: 5.2.1
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -4551,10 +4536,6 @@ packages:
 
   js-yaml@4.3.0:
     resolution: {integrity: sha512-1td788aAnnZ5qs7V2QIRl1owjtYpbKt749Y3xauqQgwIIGF/xXWz1wMTEBx5O3LK3lXLVuqXPdPxj2BoFHaW9Q==}
-    hasBin: true
-
-  js-yaml@5.2.1:
-    resolution: {integrity: sha512-zfLtNfQqxVqq3uaTqSkh4x4hZw3KHobGUA0fJUj4wawW8bsQLTVqpHdXSIzidh7o+4lEW36tANuAGdaFx6Zgnw==}
     hasBin: true
 
   jsesc@3.1.0:
@@ -9503,10 +9484,6 @@ snapshots:
   js-tokens@4.0.0: {}
 
   js-yaml@4.3.0:
-    dependencies:
-      argparse: 2.0.1
-
-  js-yaml@5.2.1:
     dependencies:
       argparse: 2.0.1
 

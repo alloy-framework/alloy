@@ -78,6 +78,7 @@ export function TsDoc(props: TsDocProps): Children {
               stc.Reference({
                 refkey: refkey(part.target),
                 linkText: part.tsLinkText,
+                fallbackText: mdxEscape(part.text),
               }),
             );
           } else if (typeof part.target === "string") {
@@ -95,6 +96,7 @@ export function TsDoc(props: TsDocProps): Children {
                 stc.Reference({
                   refkey: refkey(resolved),
                   linkText: part.tsLinkText,
+                  fallbackText: mdxEscape(part.text),
                 }),
               );
             } else {

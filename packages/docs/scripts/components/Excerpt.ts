@@ -1,12 +1,14 @@
 import { refkey, type Children } from "@alloy-js/core";
 import {
   Reflection,
+  TypeContext,
   type ParameterReflection,
   type SomeType,
   type TypeParameterReflection,
 } from "typedoc";
 
 import { isOptionalParam, mdxEscape } from "../utils.js";
+import { Reference } from "./stc/index.js";
 
 export interface ExcerptProps {
   type?: SomeType;
@@ -14,10 +16,15 @@ export interface ExcerptProps {
 
 export function Excerpt(props: ExcerptProps): Children {
   if (!props.type) return "";
-  return renderType(props.type);
+  return renderType(props.type, TypeContext.none);
 }
 
-function renderType(type: SomeType): Children {
+function renderType(type: SomeType, context: TypeContext): Children {
+  const rendered = renderTypeInner(type);
+  return type.needsParenthesis(context) ? ["(", rendered, ")"] : rendered;
+}
+
+function renderTypeInner(type: SomeType): Children {
   switch (type.type) {
     case "reference": {
       const out: Children = [];
@@ -25,7 +32,12 @@ function renderType(type: SomeType): Children {
         !type.refersToTypeParameter &&
         type.reflection instanceof Reflection
       ) {
-        out.push(refkey(type.reflection));
+        out.push(
+          Reference({
+            refkey: refkey(type.reflection),
+            fallbackText: mdxEscape(type.name),
+          }),
+        );
       } else {
         out.push(mdxEscape(type.name));
       }
@@ -33,7 +45,7 @@ function renderType(type: SomeType): Children {
         out.push("&lt;");
         type.typeArguments.forEach((ta, i) => {
           if (i > 0) out.push(", ");
-          out.push(renderType(ta));
+          out.push(renderType(ta, TypeContext.referenceTypeArgument));
         });
         out.push("&gt;");
       }
@@ -41,25 +53,20 @@ function renderType(type: SomeType): Children {
     }
 
     case "union":
-      return joinTypes(type.types, " | ");
+      return joinTypes(type.types, " | ", TypeContext.unionElement);
 
     case "intersection":
-      return joinTypes(type.types, " & ");
+      return joinTypes(type.types, " & ", TypeContext.intersectionElement);
 
-    case "array": {
-      const el = type.elementType;
-      const needsParens =
-        el.type === "union" ||
-        el.type === "intersection" ||
-        (el.type === "reflection" &&
-          Boolean(el.declaration.signatures?.length));
-      return needsParens
-        ? ["(", renderType(el), ")[]"]
-        : [renderType(el), "[]"];
-    }
+    case "array":
+      return [renderType(type.elementType, TypeContext.arrayElement), "[]"];
 
     case "tuple":
-      return ["[", joinTypes(type.elements ?? [], ", "), "]"];
+      return [
+        "[",
+        joinTypes(type.elements ?? [], ", ", TypeContext.tupleElement),
+        "]",
+      ];
 
     case "reflection": {
       const decl = type.declaration;
@@ -70,7 +77,7 @@ function renderType(type: SomeType): Children {
           "(",
           renderParams(sig.parameters),
           ") =&gt; ",
-          sig.type ? renderType(sig.type) : "void",
+          sig.type ? renderType(sig.type, TypeContext.none) : "void",
         ];
       }
       if (
@@ -85,7 +92,7 @@ function renderType(type: SomeType): Children {
             "[",
             renderParams(indexSig.parameters),
             "]: ",
-            indexSig.type ? renderType(indexSig.type) : "any",
+            indexSig.type ? renderType(indexSig.type, TypeContext.none) : "any",
           );
         }
         for (const child of decl.children ?? []) {
@@ -100,10 +107,13 @@ function renderType(type: SomeType): Children {
               "(",
               renderParams(sig.parameters),
               "): ",
-              sig.type ? renderType(sig.type) : "void",
+              sig.type ? renderType(sig.type, TypeContext.none) : "void",
             );
           } else {
-            parts.push(": ", child.type ? renderType(child.type) : "any");
+            parts.push(
+              ": ",
+              child.type ? renderType(child.type, TypeContext.none) : "any",
+            );
           }
         }
         parts.push(" &#125;");
@@ -114,21 +124,21 @@ function renderType(type: SomeType): Children {
 
     case "indexedAccess":
       return [
-        renderType(type.objectType),
+        renderType(type.objectType, TypeContext.indexedObject),
         "[",
-        renderType(type.indexType),
+        renderType(type.indexType, TypeContext.indexedIndex),
         "]",
       ];
 
     case "conditional":
       return [
-        renderType(type.checkType),
+        renderType(type.checkType, TypeContext.conditionalCheck),
         " extends ",
-        renderType(type.extendsType),
+        renderType(type.extendsType, TypeContext.conditionalExtends),
         " ? ",
-        renderType(type.trueType),
+        renderType(type.trueType, TypeContext.conditionalTrue),
         " : ",
-        renderType(type.falseType),
+        renderType(type.falseType, TypeContext.conditionalFalse),
       ];
 
     case "mapped": {
@@ -137,27 +147,42 @@ function renderType(type: SomeType): Children {
       else if (type.readonlyModifier === "-") out.push("-readonly ");
       out.push(
         `[${mdxEscape(type.parameter)} in `,
-        renderType(type.parameterType),
+        renderType(type.parameterType, TypeContext.mappedParameter),
       );
-      if (type.nameType) out.push(" as ", renderType(type.nameType));
+      if (type.nameType)
+        out.push(" as ", renderType(type.nameType, TypeContext.mappedName));
       out.push("]");
       if (type.optionalModifier === "+") out.push("?");
       else if (type.optionalModifier === "-") out.push("-?");
-      out.push(": ", renderType(type.templateType), " &#125;");
+      out.push(
+        ": ",
+        renderType(type.templateType, TypeContext.mappedTemplate),
+        " &#125;",
+      );
       return out;
     }
 
     case "typeOperator":
-      return [`${type.operator} `, renderType(type.target)];
+      return [
+        `${type.operator} `,
+        renderType(type.target, TypeContext.typeOperatorTarget),
+      ];
 
     case "query":
-      return ["typeof ", renderType(type.queryType)];
+      return [
+        "typeof ",
+        renderType(type.queryType, TypeContext.queryTypeTarget),
+      ];
 
     case "predicate": {
       const out: Children = [];
       if (type.asserts) out.push("asserts ");
       out.push(mdxEscape(type.name));
-      if (type.targetType) out.push(" is ", renderType(type.targetType));
+      if (type.targetType)
+        out.push(
+          " is ",
+          renderType(type.targetType, TypeContext.predicateTarget),
+        );
       return out;
     }
 
@@ -166,7 +191,7 @@ function renderType(type: SomeType): Children {
       for (const [tailType, tailText] of type.tail) {
         out.push(
           "$&#123;",
-          renderType(tailType),
+          renderType(tailType, TypeContext.templateLiteralElement),
           "&#125;",
           mdxEscape(tailText),
         );
@@ -176,22 +201,22 @@ function renderType(type: SomeType): Children {
     }
 
     case "rest":
-      return ["...", renderType(type.elementType)];
+      return ["...", renderType(type.elementType, TypeContext.restElement)];
 
     case "optional":
-      return [renderType(type.elementType), "?"];
+      return [renderType(type.elementType, TypeContext.optionalElement), "?"];
 
     case "namedTupleMember":
       return [
         mdxEscape(`${type.name}${type.isOptional ? "?" : ""}: `),
-        renderType(type.element),
+        renderType(type.element, TypeContext.none),
       ];
 
     case "inferred":
       return type.constraint
         ? [
             `infer ${mdxEscape(type.name)} extends `,
-            renderType(type.constraint),
+            renderType(type.constraint, TypeContext.inferredConstraint),
           ]
         : `infer ${mdxEscape(type.name)}`;
 
@@ -200,11 +225,15 @@ function renderType(type: SomeType): Children {
   }
 }
 
-function joinTypes(types: SomeType[], separator: string): Children {
+function joinTypes(
+  types: SomeType[],
+  separator: string,
+  context: TypeContext,
+): Children {
   const out: Children = [];
   types.forEach((t, i) => {
     if (i > 0) out.push(separator);
-    out.push(renderType(t));
+    out.push(renderType(t, context));
   });
   return out;
 }
@@ -217,8 +246,8 @@ function renderTypeParams(
   typeParameters.forEach((tp, i) => {
     if (i > 0) out.push(", ");
     out.push(mdxEscape(tp.name));
-    if (tp.type) out.push(" extends ", renderType(tp.type));
-    if (tp.default) out.push(" = ", renderType(tp.default));
+    if (tp.type) out.push(" extends ", renderType(tp.type, TypeContext.none));
+    if (tp.default) out.push(" = ", renderType(tp.default, TypeContext.none));
   });
   out.push("&gt;");
   return out;
@@ -229,7 +258,10 @@ function renderParams(parameters: ParameterReflection[] | undefined): Children {
   (parameters ?? []).forEach((p, i) => {
     if (i > 0) out.push(", ");
     const prefix = `${p.flags.isRest ? "..." : ""}${p.name}${isOptionalParam(p) ? "?" : ""}: `;
-    out.push(mdxEscape(prefix), p.type ? renderType(p.type) : "any");
+    out.push(
+      mdxEscape(prefix),
+      p.type ? renderType(p.type, TypeContext.none) : "any",
+    );
   });
   return out;
 }

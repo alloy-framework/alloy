@@ -13,6 +13,7 @@ import type { DocSymbol } from "../symbols/doc-symbol.js";
 
 export interface ReferenceProps {
   linkText?: string;
+  fallbackText?: string;
   refkey: Refkey;
 }
 
@@ -22,7 +23,7 @@ export function Reference(props: ReferenceProps) {
 
   const link = memo(() => {
     if (resolution.value === undefined) {
-      return props.linkText ?? "[unresolved link]";
+      return props.linkText ?? props.fallbackText ?? "[unresolved link]";
     } else {
       const targetSym = resolution.value.symbol;
       // initial ../ because the url always contains a trailing slash.

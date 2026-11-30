@@ -12,6 +12,12 @@
   ],
   "readme": "none",
   "excludePrivate": true,
+  "excludeInternal": true,
   "excludeExternals": true,
-  "excludeNotDocumented": false
+  "excludeNotDocumented": false,
+  "packageOptions": {
+    "excludePrivate": true,
+    "excludeInternal": true,
+    "excludeExternals": true
+  }
 }

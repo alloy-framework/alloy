@@ -210,7 +210,11 @@ function queryProject(project: ProjectReflection): {
   return { packages, entryPoints };
 }
 
-function queryMembers(members: DeclarationReflection[]): PackageStructure {
+function queryMembers(rawMembers: DeclarationReflection[]): PackageStructure {
+  // Exclude symbols re-exported directly from external packages (e.g. @vue/reactivity).
+  const members = rawMembers.filter(
+    (m) => !m.sources?.[0]?.fileName?.includes("node_modules"),
+  );
   const packageRecord: PackageStructure = {
     contexts: [],
     functions: [],

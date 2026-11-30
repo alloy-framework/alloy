@@ -124,8 +124,15 @@ export function formatVariableDeclaration(
   reflection: DeclarationReflection,
 ): string {
   if (reflection.kind === ReflectionKind.Enum) {
-    const members = (reflection.children ?? []).map((c) => c.name);
-    return `enum ${reflection.name} {\n  ${members.join(",\n  ")}\n}`;
+    const members = [...(reflection.children ?? [])].sort(
+      (a, b) =>
+        (a.sources?.[0]?.line ?? Number.MAX_SAFE_INTEGER) -
+        (b.sources?.[0]?.line ?? Number.MAX_SAFE_INTEGER),
+    );
+    const lines = members.map((c) =>
+      c.type ? `${c.name} = ${c.type.toString()}` : c.name,
+    );
+    return `enum ${reflection.name} {\n  ${lines.join(",\n  ")}\n}`;
   }
   return `const ${reflection.name}: ${formatType(reflection.type)};`;
 }

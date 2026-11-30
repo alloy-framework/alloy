@@ -54,46 +54,50 @@ export function InterfaceMembers(props: InterfaceMembersProps) {
         break;
       }
       case ReflectionKind.Method: {
-        const sig = member.signatures?.[0];
         const isProtected = Boolean(member.flags.isProtected);
-        const sigText = mdxEscape(
-          `(${formatParameters(sig?.parameters)}) => ${sig?.type ? formatType(sig.type) : "void"}`,
-        );
-        const comment = getComment(member);
-        const summary: Children = comment?.summary.length
-          ? TsDoc({
-              parts: comment.summary,
-              context: member,
-              inline: true,
-            })
-          : "";
-        rows.push(code`
-          <tr>
-            <td class="api-name">${isProtected ? `<Badge text="protected" variant="caution" size="small" /> ` : ""}${member.name}</td>
-            <td class="api-type">${sigText}</td>
-            <td>${summary}</td>
-          </tr>
-        `);
+        const signatures = member.signatures ?? [];
+        for (const sig of signatures) {
+          const sigText = mdxEscape(
+            `(${formatParameters(sig.parameters)}) => ${sig.type ? formatType(sig.type) : "void"}`,
+          );
+          const comment = sig.comment ?? member.comment;
+          const summary: Children = comment?.summary.length
+            ? TsDoc({
+                parts: comment.summary,
+                context: sig,
+                inline: true,
+              })
+            : "";
+          rows.push(code`
+            <tr>
+              <td class="api-name">${isProtected ? `<Badge text="protected" variant="caution" size="small" /> ` : ""}${member.name}</td>
+              <td class="api-type">${sigText}</td>
+              <td>${summary}</td>
+            </tr>
+          `);
+        }
         break;
       }
       case ReflectionKind.Constructor: {
-        const sig = member.signatures?.[0];
-        const sigText = mdxEscape(`(${formatParameters(sig?.parameters)})`);
-        const comment = getComment(member);
-        const summary: Children = comment?.summary.length
-          ? TsDoc({
-              parts: comment.summary,
-              context: member,
-              inline: true,
-            })
-          : "";
-        rows.push(code`
-          <tr>
-            <td class="api-name">constructor</td>
-            <td class="api-type">${sigText}</td>
-            <td>${summary}</td>
-          </tr>
-        `);
+        const signatures = member.signatures ?? [];
+        for (const sig of signatures) {
+          const sigText = mdxEscape(`(${formatParameters(sig.parameters)})`);
+          const comment = sig.comment ?? member.comment;
+          const summary: Children = comment?.summary.length
+            ? TsDoc({
+                parts: comment.summary,
+                context: sig,
+                inline: true,
+              })
+            : "";
+          rows.push(code`
+            <tr>
+              <td class="api-name">constructor</td>
+              <td class="api-type">${sigText}</td>
+              <td>${summary}</td>
+            </tr>
+          `);
+        }
         break;
       }
     }

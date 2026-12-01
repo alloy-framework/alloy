@@ -1,9 +1,55 @@
+/**
+ * Alloy Babel 8 JSX runtime transform (`alloyJsxTransform`).
+ *
+ * **Purpose:** Standard JSX evaluates props and children eagerly, which breaks
+ * Alloy's reactive execution model (components run once lazily in their target
+ * scope, and dynamic props/children must re-evaluate when signals change). This
+ * plugin compiles JSX directly against `@alloy-js/core/jsx-runtime`:
+ * - PascalCase / member tags → `createComponent(Tag, props, source?)`
+ * - Lowercase tags (`<group>`, `<indent>`, `<hbr />`, …) → `createIntrinsic(name, props)`
+ * - Dynamic props & children → getters / `memo()` thunks; spreads → `mergeProps()`
+ * - Fragments (`<>…</>`) → arrays (preserving single-child fragments for `preserveFragments`)
+ *
+ * **Why this replaces `@alloy-js/babel-plugin-jsx-dom-expressions`:**
+ * Alloy only targets its own `AlloyNode` runtime, never DOM templates, SSR,
+ * hydration, event delegation, or HTML nesting validation. Owning this small,
+ * typed Babel 8 plugin drops ~20k lines of forked SolidJS code, Rollup/CJS
+ * bundling, HTML-entity/validation dependencies, and Babel 7 peer conflicts,
+ * while letting Alloy emit clean runtime code directly (e.g. source info only
+ * on components, no Solid `ref` rewriting, accurate single-child memo checks).
+ *
+ * **How it works:** Runs in the same Babel pass after `@alloy-js/babel-plugin`
+ * (whitespace normalization and `.jsx` → `.js` rewrites). For each root
+ * `JSXElement` / `JSXFragment`:
+ * 1. Hoists enclosing `this` references (`transformThis`) safely before
+ *    expressions are wrapped in getters or thunks.
+ * 2. Classifies tags as components vs. intrinsics and inspects each prop/child
+ *    with `isDynamic` (respecting `@once` comments and `import * as` static imports).
+ * 3. Wraps dynamic props in getters, dynamic spreads in `mergeProps`, dynamic
+ *    multi-child/fragment slots in `memo()`, and conditional JSX tests (`&&`,
+ *    `?:`) in memoized boolean checks (`wrapConditionals`).
+ * 4. When `addSourceInfo` is enabled, attaches `import.meta.url` source
+ *    locations to components and readable expression labels to `memo()` calls.
+ */
+
 import type { NodePath, PluginObject, PluginPass } from "@babel/core";
 import { addNamed } from "@babel/helper-module-imports";
 import SyntaxJSX from "@babel/plugin-syntax-jsx";
 import * as t from "@babel/types";
 
 const MAX_EXPR_NAME_LEN = 50;
+const BOOLEAN_BINARY_OPS = new Set([
+  "==",
+  "!=",
+  "===",
+  "!==",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "in",
+  "instanceof",
+]);
 
 export interface AlloyJsxTransformOptions {
   /** Module name providing the JSX runtime helpers. @default "@alloy-js/core/jsx-runtime" */
@@ -123,15 +169,21 @@ function transformElement(
   path: NodePath<t.JSXElement>,
   ctx: Ctx,
 ): t.Expression {
-  const intrinsic = isIntrinsicTag(path.node.openingElement.name);
+  const openingName = path.node.openingElement.name;
+  if (t.isJSXNamespacedName(openingName)) {
+    throw path.buildCodeFrameError(
+      `Namespaced JSX tag <${openingName.namespace.name}:${openingName.name.name}> is not supported in Alloy.`,
+    );
+  }
+  const intrinsic = isIntrinsicTag(openingName);
   const tagId = intrinsic
     ? t.stringLiteral(intrinsic)
-    : convertTag(path.node.openingElement.name);
+    : convertTag(openingName);
 
+  const childrenProp = transformElementChildren(path.get("children"), ctx);
   const props: t.Expression[] = [];
   let objProps: (t.ObjectProperty | t.ObjectMethod)[] = [];
   let dynamicSpread = false;
-  const hasChildren = path.node.children.length > 0;
 
   for (const attrPath of path.get("openingElement").get("attributes")) {
     if (attrPath.isJSXSpreadAttribute()) {
@@ -157,7 +209,7 @@ function transformElement(
     const name = t.isJSXIdentifier(attr.node.name)
       ? attr.node.name.name
       : `${attr.node.name.namespace.name}:${attr.node.name.name.name}`;
-    if (hasChildren && name === "children") continue;
+    if (childrenProp && name === "children") continue;
 
     const key = idOrStr(name);
     const valPath = attr.get("value");
@@ -166,6 +218,15 @@ function transformElement(
     } else if (valPath.isStringLiteral()) {
       // Fresh StringLiteral avoids Babel re-emitting raw JSX entities.
       objProps.push(t.objectProperty(key, t.stringLiteral(valPath.node.value)));
+    } else if (valPath.isJSXElement()) {
+      objProps.push(getter(key, transformElement(valPath, ctx)));
+    } else if (valPath.isJSXFragment()) {
+      const frag = transformFragment(valPath, ctx);
+      objProps.push(
+        frag.elements.length > 0
+          ? getter(key, frag)
+          : t.objectProperty(key, frag),
+      );
     } else if (valPath.isJSXExpressionContainer()) {
       const exprPath = valPath.get("expression");
       if (exprPath.isJSXEmptyExpression()) continue;
@@ -185,6 +246,7 @@ function transformElement(
         t.isCallExpression(expr) &&
         expr.arguments.length === 0 &&
         t.isArrowFunctionExpression(expr.callee) &&
+        !expr.callee.async &&
         expr.callee.params.length === 0
       ) {
         objProps.push(getter(key, expr.callee.body));
@@ -194,7 +256,6 @@ function transformElement(
     }
   }
 
-  const childrenProp = transformElementChildren(path.get("children"), ctx);
   if (childrenProp) objProps.push(childrenProp);
   if (objProps.length > 0 || props.length === 0) {
     props.push(t.objectExpression(objProps));
@@ -334,6 +395,13 @@ function transformChild(
     return { expr, dynamic: false };
   }
 
+  // Compute the debug label before `transformCondition` rewrites `expr` in place.
+  const unwrapCall = isContainer && !componentChild && isUnwrappableCall(expr);
+  const memoLabel =
+    wrapMemo && ctx.addSourceInfo
+      ? describeExpression(unwrapCall ? expr.callee : expr)
+      : null;
+
   let wrapped: t.Expression;
   if (
     isContainer &&
@@ -344,7 +412,7 @@ function transformChild(
       exprPath as NodePath<t.LogicalExpression | t.ConditionalExpression>,
       ctx,
     );
-  } else if (isContainer && !componentChild && isUnwrappableCall(expr)) {
+  } else if (unwrapCall) {
     wrapped = expr.callee;
   } else {
     wrapped = t.arrowFunctionExpression([], expr);
@@ -353,11 +421,8 @@ function transformChild(
   if (!wrapMemo) return { expr: wrapped, dynamic: true };
 
   const args: t.Expression[] = [wrapped];
-  if (ctx.addSourceInfo) {
-    const name = describeExpression(
-      t.isArrowFunctionExpression(wrapped) ? wrapped.body : wrapped,
-    );
-    if (name) args.push(t.booleanLiteral(false), t.stringLiteral(name));
+  if (memoLabel) {
+    args.push(t.booleanLiteral(false), t.stringLiteral(memoLabel));
   }
   return {
     expr: t.callExpression(helper(path, ctx, "memo"), args),
@@ -367,14 +432,25 @@ function transformChild(
 
 function isUnwrappableCall(
   expr: t.Expression,
-): expr is t.CallExpression & { callee: t.Expression } {
+): expr is t.CallExpression & { callee: t.Identifier } {
   return (
     t.isCallExpression(expr) &&
     expr.arguments.length === 0 &&
-    !t.isV8IntrinsicIdentifier(expr.callee) &&
-    !t.isCallExpression(expr.callee) &&
-    !t.isMemberExpression(expr.callee) &&
-    !t.isOptionalMemberExpression(expr.callee)
+    t.isIdentifier(expr.callee)
+  );
+}
+
+function isStaticNamespaceMember(
+  path: NodePath<t.MemberExpression>,
+  checkMember: boolean,
+  checkTags: boolean,
+): boolean {
+  const node = path.node;
+  return Boolean(
+    t.isIdentifier(node.object) &&
+    (!node.computed ||
+      !isDynamic(path.get("property"), checkMember, checkTags)) &&
+    path.scope.getBinding(node.object.name)?.path.isImportNamespaceSpecifier(),
   );
 }
 
@@ -388,18 +464,11 @@ function isDynamicNode(
   if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) return true;
   if (checkMember) {
     if (t.isMemberExpression(node)) {
-      const isNsImport =
-        t.isIdentifier(node.object) &&
-        (!node.computed ||
-          !isDynamic(
-            (path as NodePath<t.MemberExpression>).get("property"),
-            checkMember,
-            checkTags,
-          )) &&
-        path.scope
-          .getBinding(node.object.name)
-          ?.path.isImportNamespaceSpecifier();
-      return !isNsImport;
+      return !isStaticNamespaceMember(
+        path as NodePath<t.MemberExpression>,
+        checkMember,
+        checkTags,
+      );
     }
     if (
       t.isOptionalMemberExpression(node) ||
@@ -423,8 +492,22 @@ function isDynamic(
 ): boolean {
   const node = path.node;
   if (!node || t.isFunction(node)) return false;
-  if (node.leadingComments?.[0]?.value.trim() === "@once") {
-    node.leadingComments.shift();
+  const onceIdx = node.leadingComments?.findIndex(
+    (c) => c.value.trim() === "@once",
+  );
+  if (onceIdx !== undefined && onceIdx >= 0) {
+    node.leadingComments!.splice(onceIdx, 1);
+    return false;
+  }
+  if (
+    checkMember &&
+    t.isMemberExpression(node) &&
+    isStaticNamespaceMember(
+      path as NodePath<t.MemberExpression>,
+      checkMember,
+      checkTags,
+    )
+  ) {
     return false;
   }
   if (isDynamicNode(path, checkMember, checkTags)) return true;
@@ -441,6 +524,12 @@ function isDynamic(
           dynamic = true;
           p.stop();
         }
+        p.skip();
+      } else if (
+        checkMember &&
+        p.isMemberExpression() &&
+        isStaticNamespaceMember(p, checkMember, checkTags)
+      ) {
         p.skip();
       } else if (isDynamicNode(p, checkMember, checkTags)) {
         dynamic = true;
@@ -460,9 +549,10 @@ function transformCondition(
 ): t.Expression {
   const expr = path.node;
   const memoTest = (test: t.Expression) => {
-    const cond = t.isBinaryExpression(test)
-      ? test
-      : t.unaryExpression("!", t.unaryExpression("!", test, true), true);
+    const cond =
+      t.isBinaryExpression(test) && BOOLEAN_BINARY_OPS.has(test.operator)
+        ? test
+        : t.unaryExpression("!", t.unaryExpression("!", test, true), true);
     return t.callExpression(
       t.callExpression(helper(path, ctx, "memo"), [
         t.arrowFunctionExpression([], cond),
@@ -522,6 +612,7 @@ function transformThis(
 
   const replaceJSXThis = (el: NodePath<t.JSXElement>) => {
     let src: NodePath = el.get("openingElement").get("name");
+    if (!src.isJSXMemberExpression()) return;
     while (src.isJSXMemberExpression()) src = src.get("object");
     if (src.isJSXIdentifier() && src.node.name === "this" && sameThis(el)) {
       src.replaceWith(t.jsxIdentifier(getId(el).name));
@@ -544,19 +635,30 @@ function transformThis(
     const decl = t.variableDeclaration("const", [
       t.variableDeclarator(thisId, t.thisExpression()),
     ]);
-    let inClassField = false;
-    for (
-      let cur: NodePath | null = path.parentPath;
-      cur && cur !== parent?.path;
-      cur = cur.parentPath
-    ) {
-      if (cur.isClassProperty() || cur.isClassPrivateProperty()) {
-        inClassField = true;
-        break;
+    const stmt = path.getStatementParent();
+    let canHoist = Boolean(
+      stmt?.parentPath?.isBlockParent() &&
+      !stmt.isFunction() &&
+      !stmt.isClass(),
+    );
+    if (canHoist) {
+      for (
+        let cur: NodePath | null = path.parentPath;
+        cur && cur !== stmt;
+        cur = cur.parentPath
+      ) {
+        if (
+          cur.isFunction() ||
+          cur.isClass() ||
+          cur.isClassProperty() ||
+          cur.isClassPrivateProperty()
+        ) {
+          canHoist = false;
+          break;
+        }
       }
     }
-    const stmt = !inClassField ? path.getStatementParent() : null;
-    if (stmt?.parentPath?.isBlockParent()) {
+    if (canHoist && stmt) {
       stmt.insertBefore(decl);
       return node;
     }
@@ -582,8 +684,22 @@ function trimWhitespace(text: string): string {
   return out.replace(/\s+/g, " ");
 }
 
-function describeExpression(node: t.Node, depth = 0): string | null {
+function unwrapTS(node: t.Node): t.Node {
+  let cur = node;
+  while (
+    t.isTSAsExpression(cur) ||
+    t.isTSNonNullExpression(cur) ||
+    t.isTSSatisfiesExpression(cur) ||
+    t.isTSTypeAssertion(cur)
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+function describeExpression(rawNode: t.Node, depth = 0): string | null {
   if (depth > 4) return "…";
+  const node = unwrapTS(rawNode);
   let out: string | null = null;
   if (t.isIdentifier(node)) {
     out = node.name;
@@ -600,7 +716,9 @@ function describeExpression(node: t.Node, depth = 0): string | null {
               : "…"
         : t.isIdentifier(node.property)
           ? node.property.name
-          : "?";
+          : t.isPrivateName(node.property)
+            ? `#${node.property.id.name}`
+            : "?";
       out = node.computed ? `${obj}[${prop}]` : `${obj}.${prop}`;
     }
   } else if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {

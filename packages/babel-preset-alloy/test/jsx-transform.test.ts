@@ -35,33 +35,50 @@ describe("alloyJsxTransform", () => {
           staticStr="hi"
           staticNum={42}
           nsVal={ns.CONST}
-          onceVal={/*@once*/ state.value}
+          nsOnceKey={ns[/*@once*/ getKey()]}
+          onceVal={/* note */ /*@once*/ state.value}
           dynVal={state.value}
           fnProp={() => state.value}
           zeroIife={(() => compute())()}
+          asyncIife={(async () => await fetch())()}
           paramIife={((n) => n + 1)(state.x)}
+          bareEl=<Child />
+          bareFrag=<></>
         />
       );
     `);
     expect(out).toContain('staticStr: "hi"');
     expect(out).toContain("staticNum: 42");
     expect(out).toContain("nsVal: ns.CONST");
-    expect(out).toContain("onceVal: state.value");
+    expect(out).toContain("nsOnceKey: ns[getKey()]");
+    expect(out).toContain("onceVal: /* note */state.value");
     expect(out).toContain("get dynVal() {\n    return state.value;\n  }");
     expect(out).toContain("fnProp: () => state.value");
     expect(out).toContain("get zeroIife() {\n    return compute();\n  }");
     expect(out).toContain(
+      "get asyncIife() {\n    return (async () => await fetch())();\n  }",
+    );
+    expect(out).toContain(
       "get paramIife() {\n    return (n => n + 1)(state.x);\n  }",
     );
+    expect(out).toContain(
+      "get bareEl() {\n    return _$createComponent(Child, {});\n  }",
+    );
+    expect(out).toContain("bareFrag: []");
   });
 
-  it("uses mergeProps for spreads and preserves reactivity for dynamic spreads", () => {
+  it("uses mergeProps for spreads and keeps dynamic callees reactive", () => {
     const out = compile(
-      "const x = <Widget a={1} {...props} {...getProps()} b={state.b} />;",
+      "const x = <Widget a={1} {...props} {...getProps()} {...(cond ? getA : getB)()} b={state.b} />;",
     );
     expect(out).toContain("_$mergeProps({");
-    expect(out).toContain("}, props, getProps, {");
+    expect(out).toContain(
+      "}, props, getProps, () => (cond ? getA : getB)(), {",
+    );
     expect(out).toContain("get b() {\n    return state.b;\n  }");
+
+    const fragCall = compile("const y = <>{(cond ? a : b)()}</>;");
+    expect(fragCall).toContain("_$memo(() => (cond ? a : b)())");
   });
 
   it("always emits arrays for fragments and handles JSX comments without crashing", () => {
@@ -71,51 +88,75 @@ describe("alloyJsxTransform", () => {
     const withComment = compile(`
       const a = <>{/* a comment */}<Child /></>;
       const b = <Parent>{/* a comment */}<Child /></Parent>;
+      const c = <Parent children={x}>{/* a comment */}</Parent>;
     `);
     expect(withComment).toContain("const a = [_$createComponent(Child, {})];");
     expect(withComment).toContain("_$createComponent(Parent, {");
     expect(withComment).toContain(
       "get children() {\n    return _$createComponent(Child, {});\n  }",
     );
+    expect(withComment).toContain("children: x");
   });
 
   it("wraps conditional JSX tests in memo when wrapConditionals is enabled", () => {
     const out = compile(
-      "const x = <Parent>{state.cond && <Child />}{state.a ? <A /> : <B />}</Parent>;",
+      "const x = <Parent>{state.cond && <Child />}{state.a + state.b ? <A /> : <B />}{state.a === 1 ? <A /> : <B />}</Parent>;",
     );
     expect(out).toContain("_$memo(() => !!state.cond)()");
-    expect(out).toContain("_$memo(() => !!state.a)()");
+    expect(out).toContain("_$memo(() => !!(state.a + state.b))()");
+    expect(out).toContain("_$memo(() => state.a === 1)()");
   });
 
-  it("hoists this safely in methods and class fields", () => {
+  it("hoists this safely in methods, class fields, arrow fields, constructors, and default params", () => {
     const out = compile(`
-      class C {
+      class C extends Base {
         field = <Widget val={this.x} />;
-        render() {
+        arrowField = () => <Widget val={this.x} />;
+        constructor() {
+          const make = () => <Widget val={this.x} />;
+          super();
+          this.v = make();
+        }
+        render(a = <Widget val={this.x} />) {
           return <this.Comp val={this.y} />;
         }
       }
     `);
-    expect(out).toContain("const _self$ = this;");
-    expect(out).toContain("return _self$.x;");
-    expect(out).toContain("_$createComponent(_self$2.Comp,");
+    // Class field arrow and default param must not hoist `const _self$ = this`
+    // above `class C`, and constructor arrow must not hoist before `super()`.
+    expect(out.indexOf("class C")).toBeLessThan(out.indexOf("const _self$"));
+    expect(out).toMatch(
+      /arrowField = \(\) => \(\(\) => \{\s*const _self\$\d* = this;/,
+    );
+    expect(out).toMatch(
+      /const make = \(\) => \(\(\) => \{\s*const _self\$\d* = this;/,
+    );
+    expect(out).toMatch(/render\(a = \(\(\) => \{\s*const _self\$\d* = this;/);
+    expect(out).toMatch(/_\$createComponent\(_self\$\d+\.Comp,/);
   });
 
   it("emits source info on components only and names memo expressions when addSourceInfo is true", () => {
     const out = compile(
       `
       const a = <Widget><group>{signal.value}</group></Widget>;
-      const b = <>{a.b.c}{getData()}{arr[0]}{obj["key"]}{x?.y}</>;
+      const b = <>{a.b.c}{getData()}{arr[0]}{obj["key"]}{x?.y}{state.cond && <Child />}</>;
     `,
       { addSourceInfo: true },
     );
     expect(out).toContain("fileName: import.meta.url");
-    expect(out.match(/fileName:/g)).toHaveLength(1);
+    expect(out.match(/fileName:/g)).toHaveLength(2);
     expect(out).toContain('false, "a.b.c"');
     expect(out).toContain('false, "getData"');
     expect(out).toContain('false, "arr[0]"');
     expect(out).toContain('false, "obj[key]"');
     expect(out).toContain('false, "x.y"');
+    expect(out).toContain('false, "state.cond && …"');
+  });
+
+  it("rejects unsupported namespaced JSX tags at compile time", () => {
+    expect(() => compile("const x = <ns:tag />;")).toThrow(
+      /Namespaced JSX tag <ns:tag> is not supported/,
+    );
   });
 
   it("omits memo names when addSourceInfo is false", () => {

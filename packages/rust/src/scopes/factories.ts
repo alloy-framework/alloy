@@ -12,6 +12,7 @@ import {
   type RustCrateScopeOptions,
 } from "./rust-crate-scope.js";
 import { RustFunctionScope } from "./rust-function-scope.js";
+import { RustGenericScope } from "./rust-generic-scope.js";
 import { RustImplScope } from "./rust-impl-scope.js";
 import { RustLexicalScope } from "./rust-lexical-scope.js";
 import {
@@ -91,6 +92,23 @@ export function createFunctionScope(
   const resolvedParent = parent ?? useRustScopeIfPresent();
   const binder = options.binder ?? resolvedParent?.binder ?? useBinder();
   return createScope(RustFunctionScope, name, resolvedParent, {
+    ...options,
+    binder,
+  });
+}
+
+/**
+ * Create a {@link RustGenericScope} under the given (or enclosing) Rust scope
+ * for generic parameters scoped to an `impl` header and body.
+ */
+export function createGenericScope(
+  name = "generic scope",
+  parent?: RustScopeBase,
+  options: OutputScopeOptions = {},
+): RustGenericScope {
+  const resolvedParent = parent ?? useRustScopeIfPresent();
+  const binder = options.binder ?? resolvedParent?.binder ?? useBinder();
+  return createScope(RustGenericScope, name, resolvedParent, {
     ...options,
     binder,
   });

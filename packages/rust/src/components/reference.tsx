@@ -1,14 +1,31 @@
 import {
   computed,
+  createNamedContext,
   emitSymbol,
   isRefkey,
+  memo,
   REFKEYABLE,
+  useContext,
   type Children,
+  type ComponentContext,
+  type Ref,
   type Refkey,
   type RefkeyableObject,
 } from "@alloy-js/core";
 
 import { ref } from "../symbols/reference.jsx";
+import type { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
+
+/**
+ * Internal context used by inferred {@link ImplBlock} headers and bodies to
+ * transparently remap refkeys of the target type's generic parameters to the
+ * `impl` block's own scoped generic parameter symbols.
+ *
+ * @internal
+ */
+export const InferredGenericRefkeyContext: ComponentContext<
+  Ref<ReadonlyMap<Refkey, RustOutputSymbol>>
+> = createNamedContext("RustInferredGenericRefkey");
 
 /**
  * Props for {@link Reference}.
@@ -39,10 +56,29 @@ export function Reference(props: ReferenceProps): Children {
   const resolvedRefkey = isRefkey(props.refkey)
     ? props.refkey
     : props.refkey[REFKEYABLE]();
-  const result = ref(resolvedRefkey);
-  const symbolRef = computed(() => result()[1]);
+  const substitutions = useContext(InferredGenericRefkeyContext);
+
+  if (!substitutions) {
+    const result = ref(resolvedRefkey);
+    const symbolRef = computed(() => result()[1]);
+
+    emitSymbol(symbolRef);
+
+    return <>{result()[0]}</>;
+  }
+
+  const substituted = computed(() => substitutions.value.get(resolvedRefkey));
+  const fallbackRef = memo(() =>
+    substituted.value ? undefined : ref(resolvedRefkey),
+  );
+  const symbolRef = computed(() => substituted.value ?? fallbackRef()?.()[1]);
 
   emitSymbol(symbolRef);
 
-  return <>{result()[0]}</>;
+  return memo(() => {
+    if (substituted.value) {
+      return <>{substituted.value.name}</>;
+    }
+    return <>{fallbackRef()?.()[0]}</>;
+  });
 }

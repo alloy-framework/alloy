@@ -8,6 +8,7 @@ import {
   type Children,
   type MemberResolutionContext,
   type MemberResolver,
+  type OutputSymbol,
   type Refkey,
   type ResolutionResult,
 } from "@alloy-js/core";
@@ -61,13 +62,23 @@ function getSpaceKeysForSymbol(
 
 function isTypePosition(symbol: RustOutputSymbol): boolean {
   return (
-    !symbol.hasTypeSymbol &&
-    (symbol instanceof NamedTypeSymbol ||
-      symbol.symbolKind === "struct" ||
-      symbol.symbolKind === "enum" ||
-      symbol.symbolKind === "trait" ||
-      symbol.symbolKind === "type-alias")
+    symbol instanceof NamedTypeSymbol ||
+    symbol.symbolKind === "struct" ||
+    symbol.symbolKind === "enum" ||
+    symbol.symbolKind === "trait" ||
+    symbol.symbolKind === "type-alias" ||
+    symbol.symbolKind === "associated-type"
   );
+}
+
+function resolveEffectiveOwner(owner: RustOutputSymbol): OutputSymbol {
+  let current: OutputSymbol = owner.dealias();
+  const visited = new Set<OutputSymbol>();
+  while (current.hasTypeSymbol && current.type && !visited.has(current)) {
+    visited.add(current);
+    current = current.type.dealias();
+  }
+  return current;
 }
 
 /**
@@ -452,7 +463,7 @@ export const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
         throw new Error(`${member.name} is not a member symbol.`);
       }
 
-      const memberOwner = owner.hasTypeSymbol ? owner.type : owner.dealias();
+      const memberOwner = resolveEffectiveOwner(owner);
       if (member.ownerSymbol !== memberOwner) {
         throw new Error(`${member.name} is not a member of ${owner.name}.`);
       }
@@ -548,7 +559,10 @@ function buildReferenceChildren(
         <SymbolName symbol={renderedDeclaration} />
       </>
     );
-  } else if (renderedDeclaration.symbolKind === "type-parameter") {
+  } else if (
+    renderedDeclaration.symbolKind === "type-parameter" ||
+    renderedDeclaration.symbolKind === "lifetime"
+  ) {
     base = <SymbolName symbol={renderedDeclaration} />;
   } else if (commonScope && commonScope.isMemberScope) {
     if (renderedDeclaration.isInstanceMemberSymbol) {

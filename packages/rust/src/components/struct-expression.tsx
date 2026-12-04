@@ -16,6 +16,7 @@ import {
   type Children,
   type Namekey,
   type Refkey,
+  type RefkeyableObject,
 } from "@alloy-js/core";
 
 import { useRustNamePolicy } from "../name-policy.js";
@@ -29,11 +30,11 @@ import { flattenMeaningfulChildren } from "./expression-utils.js";
  */
 export interface StructExpressionProps {
   /**
-   * Struct type path or refkey (e.g., `"User"`, `userRef`, `"Self"`).
-   * Captured via a symbol slot and emitted so type-inferred
+   * Struct type path, refkey, or refkeyable object (e.g., `"User"`, `userRef`,
+   * `"Self"`). Captured via a symbol slot and emitted so type-inferred
    * {@link LetStatement} bindings inherit the struct type symbol.
    */
-  type: Children | Refkey;
+  type: Children | Refkey | RefkeyableObject;
 
   /**
    * Optional functional update (struct spread) base expression (`..base`).

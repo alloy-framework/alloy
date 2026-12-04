@@ -14,6 +14,7 @@ import { useRustNamePolicy, type RustElements } from "../name-policy.js";
 import { useRustScope } from "../scopes/contexts.js";
 import { RustCrateScope } from "../scopes/rust-crate-scope.js";
 import { RustFunctionScope } from "../scopes/rust-function-scope.js";
+import { RustGenericScope } from "../scopes/rust-generic-scope.js";
 import { RustImplScope } from "../scopes/rust-impl-scope.js";
 import { RustLexicalScope } from "../scopes/rust-lexical-scope.js";
 import { RustModuleScope } from "../scopes/rust-module-scope.js";
@@ -309,38 +310,38 @@ export function createAssociatedTypeSymbol(
 }
 
 /**
- * Create a struct field {@link RustOutputSymbol} in the enclosing struct's
- * member space.
+ * Create a struct or struct-variant field {@link RustOutputSymbol} in the
+ * enclosing struct or enum variant's `fields` member space.
  */
 export function createFieldSymbol(
   originalName: string | Namekey,
   options: RustSymbolFactoryOptions = {},
 ): RustOutputSymbol {
   const scope = useRustScope();
-  if (!(scope.ownerSymbol instanceof NamedTypeSymbol)) {
+  const owner = scope.ownerSymbol;
+  const isStructOwner =
+    owner instanceof NamedTypeSymbol && owner.typeKind === "struct";
+  const isVariantOwner = owner !== undefined && owner.symbolKind === "variant";
+
+  if (!isStructOwner && !isVariantOwner) {
+    if (owner instanceof NamedTypeSymbol) {
+      throw new Error(
+        `Can't create field symbol for non-struct type ${owner.typeKind}.`,
+      );
+    }
     throw new Error(
-      "Can't create field symbol outside of a named type member scope.",
-    );
-  }
-  if (scope.ownerSymbol.typeKind !== "struct") {
-    throw new Error(
-      `Can't create field symbol for non-struct type ${scope.ownerSymbol.typeKind}.`,
+      "Can't create field symbol outside of a struct or enum variant member scope.",
     );
   }
 
   const { pub, ...symbolOptions } = options;
   const binder = symbolOptions.binder ?? scope.binder ?? useBinder();
-  const sym = createSymbol(
-    RustOutputSymbol,
-    originalName,
-    scope.ownerSymbol.fields,
-    {
-      ...withNamePolicy(symbolOptions, "field"),
-      binder,
-      symbolKind: "field",
-      visibility: symbolOptions.visibility ?? toRustVisibility(pub),
-    },
-  );
+  const sym = createSymbol(RustOutputSymbol, originalName, owner.fields, {
+    ...withNamePolicy(symbolOptions, "field"),
+    binder,
+    symbolKind: "field",
+    visibility: symbolOptions.visibility ?? toRustVisibility(pub),
+  });
   if (symbolOptions.visibility === undefined && pub !== undefined) {
     applyVisibility(sym, pub);
   }
@@ -404,33 +405,72 @@ export function createParameterSymbol(
 }
 
 /**
- * Create a generic type parameter {@link RustOutputSymbol} in the enclosing
- * {@link RustFunctionScope} or named type member scope's `type-parameters` space.
+ * Create a generic type or const parameter {@link RustOutputSymbol} in the
+ * enclosing {@link RustFunctionScope}, {@link RustGenericScope}, or named type
+ * member scope's `type-parameters` space.
  */
 export function createTypeParameterSymbol(
   originalName: string | Namekey,
   options: RustOutputSymbolOptions = {},
 ): RustOutputSymbol {
   const scope = useRustScope();
-  const typeParameterSpace =
-    scope instanceof RustFunctionScope
-      ? scope.typeParameters
-      : scope.ownerSymbol instanceof NamedTypeSymbol
-        ? scope.ownerSymbol.typeParameters
-        : undefined;
+  const typeParameterSpace = resolveTypeParameterSpace(scope);
 
   if (!typeParameterSpace) {
     throw new Error(
-      "Can't create type parameter symbol outside of a function or named type scope.",
+      "Can't create type parameter symbol outside of a function, generic, or named type scope.",
     );
   }
 
   const binder = options.binder ?? scope.binder ?? useBinder();
+  const nameKind: RustElements = options.isConst
+    ? "constant"
+    : "type-parameter";
   return createSymbol(RustOutputSymbol, originalName, typeParameterSpace, {
-    ...withNamePolicy(options, "type-parameter"),
+    ...withNamePolicy(options, nameKind),
     binder,
-    symbolKind: "type-parameter",
+    symbolKind: options.symbolKind ?? "type-parameter",
   });
+}
+
+/**
+ * Create a generic lifetime parameter {@link RustOutputSymbol} (e.g., `'a`) in
+ * the enclosing {@link RustFunctionScope}, {@link RustGenericScope}, or named
+ * type member scope's `type-parameters` space.
+ */
+export function createLifetimeSymbol(
+  lifetimeName: string,
+  options: RustOutputSymbolOptions = {},
+): RustOutputSymbol {
+  const scope = useRustScope();
+  const typeParameterSpace = resolveTypeParameterSpace(scope);
+
+  if (!typeParameterSpace) {
+    throw new Error(
+      "Can't create lifetime symbol outside of a function, generic, or named type scope.",
+    );
+  }
+
+  const normalizedName = lifetimeName.startsWith("'")
+    ? lifetimeName
+    : `'${lifetimeName}`;
+  const binder = options.binder ?? scope.binder ?? useBinder();
+  return createSymbol(RustOutputSymbol, normalizedName, typeParameterSpace, {
+    ...options,
+    binder,
+    ignoreNamePolicy: true,
+    symbolKind: "lifetime",
+  });
+}
+
+function resolveTypeParameterSpace(scope: ReturnType<typeof useRustScope>) {
+  if (scope instanceof RustFunctionScope || scope instanceof RustGenericScope) {
+    return scope.typeParameters;
+  }
+  if (scope.ownerSymbol instanceof NamedTypeSymbol) {
+    return scope.ownerSymbol.typeParameters;
+  }
+  return undefined;
 }
 
 /**

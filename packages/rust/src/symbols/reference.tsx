@@ -257,8 +257,12 @@ function buildReferenceChildren(
   renderedDeclaration: RustOutputSymbol,
   memberPath: RustOutputSymbol[],
 ): Children {
+  const isBareGenericParam =
+    renderedDeclaration.symbolKind === "type-parameter" ||
+    renderedDeclaration.symbolKind === "lifetime";
+
   const base =
-    commonScope && commonScope.isMemberScope ? (
+    commonScope && commonScope.isMemberScope && !isBareGenericParam ? (
       renderedDeclaration.isInstanceMemberSymbol ? (
         <>
           self.

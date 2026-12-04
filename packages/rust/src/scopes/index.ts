@@ -2,6 +2,7 @@ export * from "./contexts.js";
 export * from "./factories.js";
 export * from "./rust-crate-scope.js";
 export * from "./rust-function-scope.js";
+export * from "./rust-generic-scope.js";
 export * from "./rust-impl-scope.js";
 export * from "./rust-lexical-scope.js";
 export * from "./rust-member-scope.js";

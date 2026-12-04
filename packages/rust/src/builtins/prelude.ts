@@ -163,6 +163,55 @@ const PRELUDE_ITEM_MODULES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * Macros exported from `core` (and re-exported by `std`) that are available
+ * without `use` statements in Rust preludes.
+ */
+const CORE_PRELUDE_MACROS: ReadonlySet<string> = new Set([
+  "assert",
+  "assert_eq",
+  "assert_ne",
+  "cfg",
+  "column",
+  "compile_error",
+  "concat",
+  "debug_assert",
+  "debug_assert_eq",
+  "debug_assert_ne",
+  "env",
+  "file",
+  "format_args",
+  "include",
+  "include_bytes",
+  "include_str",
+  "line",
+  "matches",
+  "module_path",
+  "option_env",
+  "panic",
+  "stringify",
+  "todo",
+  "unimplemented",
+  "unreachable",
+  "write",
+  "writeln",
+]);
+
+/**
+ * Additional macros in the `std` prelude beyond `core` macros.
+ */
+const STD_PRELUDE_MACROS: ReadonlySet<string> = new Set([
+  ...CORE_PRELUDE_MACROS,
+  "dbg",
+  "eprint",
+  "eprintln",
+  "format",
+  "print",
+  "println",
+  "thread_local",
+  "vec",
+]);
+
+/**
  * Return the set of Rust prelude item names for the given Rust edition.
  * Defaults to the 2021 edition prelude when `edition` is omitted or unknown.
  */
@@ -182,7 +231,21 @@ export function isPreludeItem(
   name: string,
   moduleSegments: readonly string[],
   edition?: string,
+  crateName?: string,
 ): boolean {
+  // `alloc` never has an automatic prelude; `alloc::*` items always need `use`.
+  if (crateName === "alloc") {
+    return false;
+  }
+
+  if (moduleSegments.length === 0) {
+    const preludeMacros =
+      crateName === "core" ? CORE_PRELUDE_MACROS : STD_PRELUDE_MACROS;
+    if (preludeMacros.has(name)) {
+      return true;
+    }
+  }
+
   const prelude = getPreludeForEdition(edition);
   if (!prelude.has(name)) {
     return false;

@@ -72,13 +72,19 @@ export function ref(
     const isSameCrate = !isExternalCrate;
 
     // Only skip `use` generation for prelude items when the symbol comes from a
-    // Rust built-in crate (`std`/`core`/`alloc`) AND its module path belongs to
-    // the active edition's prelude (so `anyhow::Result`, `std::io::Result`, and
-    // local shadows still generate `use` imports and Cargo dependencies).
+    // Rust built-in crate (`std`/`core`) AND its module path belongs to the
+    // active edition's prelude (so `anyhow::Result`, `std::io::Result`,
+    // `alloc::vec::Vec`, and local shadows still generate `use` imports and
+    // Cargo dependencies).
     const skipPreludeImport =
       isExternalCrate &&
       targetCrate.builtin &&
-      isPreludeItem(declarationName, targetSegments, crateContext?.edition);
+      isPreludeItem(
+        declarationName,
+        targetSegments,
+        crateContext?.edition,
+        targetCrate.name,
+      );
 
     let localSymbol: RustOutputSymbol | undefined;
 
@@ -174,6 +180,55 @@ function validateSymbolReachable(
   }
 }
 
+function checkMemberVisibility(
+  memberOwner: RustOutputSymbol,
+  member: RustOutputSymbol,
+  context: MemberResolutionContext<RustScopeBase>,
+): void {
+  // Enum variants and trait items inherit their enclosing type's visibility.
+  const inheritsOwnerVisibility =
+    member.symbolKind === "variant" ||
+    (memberOwner instanceof NamedTypeSymbol &&
+      memberOwner.typeKind === "trait");
+
+  if (inheritsOwnerVisibility) {
+    return;
+  }
+
+  const ownerScope = memberOwner.scope as RustScopeBase | undefined;
+  const ownerModule = ownerScope?.enclosingModule;
+  const ownerCrate = ownerScope?.enclosingCrate;
+  const refScope = context.referencePath[context.referencePath.length - 1];
+  const refModule = refScope?.enclosingModule;
+  const refCrate = refScope?.enclosingCrate;
+
+  const hasOwnerContainer =
+    ownerModule instanceof RustModuleScope ||
+    ownerScope instanceof RustCrateScope;
+
+  if (
+    hasOwnerContainer &&
+    refModule instanceof RustModuleScope &&
+    ownerModule !== refModule
+  ) {
+    const isExternalCrate =
+      ownerCrate instanceof RustCrateScope && ownerCrate !== refCrate;
+    const visible = isVisibleFrom(
+      member.visibility,
+      ownerModule instanceof RustModuleScope ? ownerModule : undefined,
+      refModule,
+      !isExternalCrate,
+      ownerCrate instanceof RustCrateScope ? ownerCrate.builtin : false,
+    );
+
+    if (!visible) {
+      throw new Error(
+        `Cannot access private or restricted member '${member.name}' of '${memberOwner.name}' from module '${refModule.name}'.`,
+      );
+    }
+  }
+}
+
 const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
   function (
     owner: RustOutputSymbol,
@@ -190,57 +245,31 @@ const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
         throw new Error(`${member.name} is not a member of ${owner.name}.`);
       }
 
-      // Enum variants and trait items inherit their enclosing type's visibility.
-      const inheritsOwnerVisibility =
-        member.symbolKind === "variant" ||
-        (memberOwner instanceof NamedTypeSymbol &&
-          memberOwner.typeKind === "trait");
-
-      if (!inheritsOwnerVisibility && memberOwner instanceof RustOutputSymbol) {
-        const ownerScope = memberOwner.scope as RustScopeBase | undefined;
-        const ownerModule = ownerScope?.enclosingModule;
-        const ownerCrate = ownerScope?.enclosingCrate;
-        const refScope =
-          context.referencePath[context.referencePath.length - 1];
-        const refModule = refScope?.enclosingModule;
-        const refCrate = refScope?.enclosingCrate;
-
-        const hasOwnerContainer =
-          ownerModule instanceof RustModuleScope ||
-          ownerScope instanceof RustCrateScope;
-
-        if (
-          hasOwnerContainer &&
-          refModule instanceof RustModuleScope &&
-          ownerModule !== refModule
-        ) {
-          const isExternalCrate =
-            ownerCrate instanceof RustCrateScope && ownerCrate !== refCrate;
-          const visible = isVisibleFrom(
-            member.visibility,
-            ownerModule instanceof RustModuleScope ? ownerModule : undefined,
-            refModule,
-            !isExternalCrate,
-            ownerCrate instanceof RustCrateScope ? ownerCrate.builtin : false,
-          );
-
-          if (!visible) {
-            throw new Error(
-              `Cannot access private or restricted member '${member.name}' of '${memberOwner.name}' from module '${refModule.name}'.`,
-            );
-          }
-        }
+      if (memberOwner instanceof RustOutputSymbol) {
+        checkMemberVisibility(memberOwner, member, context);
       }
     } else {
-      if (
-        !context.referencePath.some(
-          (scope) => scope.isMemberScope && scope.ownerSymbol === owner,
-        )
-      ) {
-        throw new Error(
-          `Cannot reference member '${member.name}' of '${owner.name}' outside its member scope without memberRefkey().`,
-        );
+      const inOwnerMemberScope = context.referencePath.some(
+        (scope) => scope.isMemberScope && scope.ownerSymbol === owner,
+      );
+      if (inOwnerMemberScope) {
+        return;
       }
+
+      // Associated items (associated functions, variants, associated consts/types)
+      // may be referenced directly as `Type::item` outside their member scope
+      // (e.g. `{std.collections.HashMap.new}`), subject to member visibility.
+      if (!member.isInstanceMemberSymbol) {
+        const memberOwner = owner.hasTypeSymbol ? owner.type : owner.dealias();
+        if (memberOwner instanceof RustOutputSymbol) {
+          checkMemberVisibility(memberOwner, member, context);
+        }
+        return;
+      }
+
+      throw new Error(
+        `Cannot reference member '${member.name}' of '${owner.name}' outside its member scope without memberRefkey().`,
+      );
     }
   };
 

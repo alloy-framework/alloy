@@ -12,6 +12,11 @@
       "development": "./dist/dev/src/index.js",
       "import": "./dist/src/index.js"
     },
+    "./builtins": {
+      "source": "./src/builtins/index.ts",
+      "development": "./dist/dev/src/builtins/index.js",
+      "import": "./dist/src/builtins/index.js"
+    },
     "./stc": {
       "source": "./src/components/stc/index.ts",
       "development": "./dist/dev/src/components/stc/index.js",
@@ -36,6 +41,10 @@
       ".": {
         "development": "./dist/dev/src/index.js",
         "import": "./dist/src/index.js"
+      },
+      "./builtins": {
+        "development": "./dist/dev/src/builtins/index.js",
+        "import": "./dist/src/builtins/index.js"
       },
       "./stc": {
         "development": "./dist/dev/src/components/stc/index.js",

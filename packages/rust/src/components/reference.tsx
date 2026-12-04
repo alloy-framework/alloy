@@ -1,8 +1,7 @@
 import {
   computed,
   emitSymbol,
-  isRefkey,
-  REFKEYABLE,
+  toRefkey,
   type Children,
   type Refkey,
   type RefkeyableObject,
@@ -36,9 +35,7 @@ export interface ReferenceProps {
  * ```
  */
 export function Reference(props: ReferenceProps): Children {
-  const resolvedRefkey = isRefkey(props.refkey)
-    ? props.refkey
-    : props.refkey[REFKEYABLE]();
+  const resolvedRefkey = toRefkey(props.refkey);
   const result = ref(resolvedRefkey);
   const symbolRef = computed(() => result()[1]);
 

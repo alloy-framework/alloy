@@ -1,0 +1,528 @@
+import {
+  code,
+  List,
+  Output,
+  printTree,
+  ref,
+  refkey,
+  render,
+  renderTree,
+} from "@alloy-js/core";
+import { d } from "@alloy-js/core/testing";
+import { expect, it } from "vitest";
+
+import * as stc from "../src/components/stc/index.js";
+import {
+  AccessExpression,
+  BlockScope,
+  ClosureExpression,
+  CrateDirectory,
+  createRustNamePolicy,
+  Field,
+  FieldInit,
+  FunctionCallExpression,
+  FunctionDeclaration,
+  ImplBlock,
+  LetStatement,
+  MacroCall,
+  SourceFile,
+  StructDeclaration,
+  StructExpression,
+  TraitDeclaration,
+  ValueExpression,
+} from "../src/index.js";
+import { createRustTestWrapper } from "../testing/index.js";
+
+it("renders ClosureExpression with move, async, patterns, multiline code, BlockScope, and empty non-block closures", () => {
+  const { Wrapper } = createRustTestWrapper({
+    namePolicy: createRustNamePolicy(),
+  });
+  const xRef = refkey();
+  const yRef = refkey();
+  const itemRef = refkey();
+  const doubledRef = refkey();
+
+  expect(
+    <Wrapper>
+      <FunctionDeclaration name="closures">
+        <List>
+          <LetStatement name="add">
+            <ClosureExpression
+              parameters={[
+                { name: "x", refkey: xRef },
+                { name: "y", type: "i32", refkey: yRef },
+              ]}
+            >
+              {code`${xRef} + ${yRef}`}
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="pair_sum">
+            <ClosureExpression
+              parameters={[{ name: "pair", pattern: "(k, v)" }]}
+            >
+              k + v
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="typed">
+            <ClosureExpression
+              move
+              parameters={[{ name: "item", type: "i32", refkey: itemRef }]}
+              returnType="i32"
+            >
+              {code`${itemRef} * 2`}
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="multi">
+            <ClosureExpression async move parameters={["input"]}>
+              <List>
+                <LetStatement name="doubled" refkey={doubledRef}>
+                  input * 2
+                </LetStatement>
+                {code`send(${doubledRef}).await`}
+              </List>
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="multiline_code">
+            <ClosureExpression parameters={["x"]}>
+              {code`
+                let y = x + 1;
+                y * 2
+              `}
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="explicit_block">
+            <ClosureExpression parameters={["x"]}>
+              <BlockScope>x + 1</BlockScope>
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="empty">
+            <ClosureExpression />
+          </LetStatement>
+          <LetStatement name="bare_empty">
+            <ClosureExpression block={false} />
+          </LetStatement>
+        </List>
+      </FunctionDeclaration>
+    </Wrapper>,
+  ).toRenderTo(d`
+    fn closures() {
+        let add = |x, y: i32| x + y;
+        let pair_sum = |(k, v)| k + v;
+        let typed = move |item: i32| -> i32 {
+            item * 2
+        };
+        let multi = async move |input| {
+            let doubled = input * 2;
+            send(doubled).await
+        };
+        let multiline_code = |x| {
+            let y = x + 1;
+            y * 2
+        };
+        let explicit_block = |x| {
+            x + 1
+        };
+        let empty = || {};
+        let bare_empty = ||;
+    }
+  `);
+});
+
+it("renders StructExpression with cross-module type refkey, FieldInit refkey/namePolicy/shorthand, spread, and empty literals", () => {
+  const userRef = refkey();
+  const displayNameRef = refkey();
+  const ageRef = refkey();
+
+  expect(
+    <Output namePolicy={createRustNamePolicy()}>
+      <CrateDirectory name="demo">
+        <SourceFile path="models.rs" pub>
+          <StructDeclaration name="user" pub refkey={userRef}>
+            <List comma hardline enderPunctuation>
+              <Field
+                name="displayName"
+                type="String"
+                pub
+                refkey={displayNameRef}
+              />
+              <Field name="age" type="u32" pub refkey={ageRef} />
+              <Field name="type" type="u8" pub />
+            </List>
+          </StructDeclaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <FunctionDeclaration name="build">
+            <List>
+              <LetStatement name="a">
+                <StructExpression type={userRef} spread="default_user">
+                  <List comma hardline enderPunctuation>
+                    <FieldInit refkey={displayNameRef}>
+                      "Alice".into()
+                    </FieldInit>
+                    <FieldInit refkey={ageRef} />
+                    <FieldInit name="type">1</FieldInit>
+                  </List>
+                </StructExpression>
+              </LetStatement>
+              <LetStatement name="b">
+                <StructExpression type={userRef} spread="Default::default()" />
+              </LetStatement>
+              <LetStatement name="c">
+                <StructExpression type="Empty" />
+              </LetStatement>
+            </List>
+          </FunctionDeclaration>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "Cargo.toml": expect.any(String),
+    "src/models.rs": expect.any(String),
+    "src/lib.rs": d`
+      pub mod models;
+
+      use crate::models::User;
+
+      fn build() {
+          let a = User {
+              display_name: "Alice".into(),
+              age,
+              r#type: 1,
+              ..default_user
+          };
+          let b = User {
+              ..Default::default()
+          };
+          let c = Empty {};
+      }
+    `,
+  });
+});
+
+it("renders FunctionCallExpression single-line, wraps multi-arg/turbofish calls, and avoids double-indenting single-arg closures", () => {
+  expect(
+    <Output>
+      <SourceFile path="wide.rs" printWidth={100}>
+        <List>
+          <FunctionCallExpression target="noop" />
+          <FunctionCallExpression
+            target="transform"
+            typeArgs={["Alpha", "Beta"]}
+            args={["first_arg", "second_arg"]}
+          />
+          <FunctionCallExpression
+            target="apply"
+            args={[
+              <ClosureExpression parameters={["x"]}>
+                <List>
+                  <LetStatement name="y">x + 1</LetStatement>y
+                </List>
+              </ClosureExpression>,
+            ]}
+          />
+        </List>
+      </SourceFile>
+      <SourceFile path="narrow.rs" printWidth={30}>
+        <FunctionCallExpression
+          target="transform"
+          typeArgs={["Alpha", "Beta"]}
+          args={["first_argument", "second_argument"]}
+        />
+        <hbr />
+        <FunctionCallExpression
+          target="convert"
+          typeArgs={["VeryLongInputType", "VeryLongOutputType"]}
+          args={["x"]}
+        />
+      </SourceFile>
+    </Output>,
+  ).toRenderTo({
+    "wide.rs": d`
+      noop()
+      transform::<Alpha, Beta>(first_arg, second_arg)
+      apply(|x| {
+          let y = x + 1;
+          y
+      })
+    `,
+    "narrow.rs": d`
+      transform::<Alpha, Beta>(
+          first_argument,
+          second_argument,
+      )
+      convert::<
+          VeryLongInputType,
+          VeryLongOutputType,
+      >(x)
+    `,
+  });
+});
+
+it("renders AccessExpression for fields, tuple/slice indexing, nested flattening, trait-method imports, and rustfmt .await? breaks", () => {
+  const describableMethodRef = refkey();
+  const userRef = refkey();
+  const sendRef = refkey();
+
+  expect(
+    <Output namePolicy={createRustNamePolicy()}>
+      <CrateDirectory name="demo" includeCargoToml={false} srcDir={null}>
+        <SourceFile path="traits.rs" pub>
+          <TraitDeclaration name="describable" pub>
+            <FunctionDeclaration
+              name="describe"
+              receiver="&self"
+              returnType="String"
+              refkey={describableMethodRef}
+            />
+          </TraitDeclaration>
+        </SourceFile>
+        <SourceFile path="lib.rs" printWidth={120}>
+          <StructDeclaration name="client" refkey={userRef} kind="unit" />
+          <hbr />
+          <ImplBlock type={userRef}>
+            <FunctionDeclaration
+              name="send"
+              receiver="&self"
+              async
+              refkey={sendRef}
+            />
+          </ImplBlock>
+          <hbr />
+          <FunctionDeclaration name="run" async>
+            <List>
+              <AccessExpression>
+                <AccessExpression.Part id="user" />
+                <AccessExpression.Part id="items" />
+                <AccessExpression.Part index="0" />
+                <AccessExpression.Part id={1} />
+                <AccessExpression.Part refkey={describableMethodRef} args />
+              </AccessExpression>
+              <AccessExpression>
+                <AccessExpression>
+                  <AccessExpression.Part id="client" />
+                  <AccessExpression.Part id="get" args={['"/users"']} />
+                </AccessExpression>
+                <AccessExpression.Part refkey={sendRef} args await try />
+                <AccessExpression.Part
+                  id="json"
+                  typeArgs={["Vec<User>"]}
+                  args
+                  await
+                  try
+                />
+              </AccessExpression>
+            </List>
+          </FunctionDeclaration>
+        </SourceFile>
+        <SourceFile path="narrow.rs" printWidth={35}>
+          <FunctionDeclaration name="run" async>
+            <List>
+              <AccessExpression>
+                <AccessExpression.Part id="client" />
+                <AccessExpression.Part id="get" args={['"/users"']} />
+                <AccessExpression.Part
+                  id="header"
+                  args={['"Accept"', '"application/json"']}
+                />
+                <AccessExpression.Part id="send" args await try />
+                <AccessExpression.Part
+                  id="json"
+                  typeArgs={["Vec<User>"]}
+                  args
+                  await
+                  try
+                />
+              </AccessExpression>
+              <AccessExpression>
+                <AccessExpression.Part id="items" />
+                <AccessExpression.Part id="iter" />
+                <AccessExpression.Part args />
+                <AccessExpression.Part id="map" />
+                <AccessExpression.Part
+                  args={[
+                    <ClosureExpression parameters={["x"]}>
+                      <List>
+                        <LetStatement name="y">x + 1</LetStatement>y
+                      </List>
+                    </ClosureExpression>,
+                  ]}
+                />
+                <AccessExpression.Part id="collect" typeArgs={["Vec<_>"]} />
+                <AccessExpression.Part args />
+              </AccessExpression>
+            </List>
+          </FunctionDeclaration>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "traits.rs": expect.any(String),
+    "lib.rs": d`
+      mod narrow;
+      pub mod traits;
+
+      use crate::traits::Describable;
+
+      struct Client;
+      impl Client {
+          async fn send(&self) {}
+      }
+      async fn run() {
+          user.items[0].1.describe()
+          client.get("/users").send().await?.json::<Vec<User>>().await?
+      }
+    `,
+    "narrow.rs": d`
+      async fn run() {
+          client
+              .get("/users")
+              .header(
+                  "Accept",
+                  "application/json",
+              )
+              .send()
+              .await?
+              .json::<Vec<User>>()
+              .await?
+          items
+              .iter()
+              .map(|x| {
+                  let y = x + 1;
+                  y
+              })
+              .collect::<Vec<_>>()
+      }
+    `,
+  });
+});
+
+it("renders ValueExpression with Rust string escapes, floats, special numbers, arrays, and rejects unsupported objects", () => {
+  const dynamic = ref("computed_expr");
+
+  expect(
+    <Output>
+      <SourceFile path="wide.rs" printWidth={100}>
+        <List>
+          <ValueExpression value={null} />
+          <ValueExpression value={undefined} />
+          <ValueExpression value={42} />
+          <ValueExpression value={0} asFloat />
+          <ValueExpression value={1} asFloat />
+          <ValueExpression value={-0} asFloat />
+          <ValueExpression value={1.5} asFloat />
+          <ValueExpression value={Number.NaN} />
+          <ValueExpression value={Infinity} />
+          <ValueExpression value={-Infinity} />
+          <ValueExpression value={true} />
+          <ValueExpression value={'a\\b"c\n\r\t\0\b\f\x1b'} />
+          <ValueExpression value={[]} />
+          <ValueExpression value={[0, 1]} asFloat />
+          <ValueExpression value={[1, "two", [false, null]]} />
+          <ValueExpression value={() => dynamic.value} />
+        </List>
+      </SourceFile>
+      <SourceFile path="narrow.rs" printWidth={24}>
+        <ValueExpression value={["alpha", "beta", "gamma"]} />
+      </SourceFile>
+    </Output>,
+  ).toRenderTo({
+    "wide.rs": d`
+      None
+      None
+      42
+      0.0
+      1.0
+      -0.0
+      1.5
+      f64::NAN
+      f64::INFINITY
+      f64::NEG_INFINITY
+      true
+      ${String.raw`"a\\b\"c\n\r\t\0\u{8}\u{c}\u{1b}"`}
+      vec![]
+      vec![0.0, 1.0]
+      vec![1, "two", vec![false, None]]
+      computed_expr
+    `,
+    "narrow.rs": d`
+      vec![
+          "alpha",
+          "beta",
+          "gamma",
+      ]
+    `,
+  });
+
+  expect(() =>
+    render(
+      <Output>
+        <SourceFile path="bad.rs">
+          <ValueExpression value={{ a: 1 }} />
+        </SourceFile>
+      </Output>,
+    ),
+  ).toThrow(/Unsupported Rust ValueExpression/);
+});
+
+it("renders MacroCall delimiters (with brace spacing), stc wrappers, and reactive updates via renderTree()", () => {
+  const delimiter = ref<"paren" | "bracket" | "brace">("paren");
+  const params = ref<readonly string[]>(["a"]);
+  const callArgs = ref<readonly string[]>(["1"]);
+
+  const tree = renderTree(
+    <Output>
+      <SourceFile path="wide.rs" printWidth={100}>
+        <List>
+          <MacroCall
+            name="demo"
+            delimiter={delimiter.value}
+            args={["1", "2"]}
+          />
+          <MacroCall name="json" delimiter="brace">
+            {'"ok": true'}
+          </MacroCall>
+          <ClosureExpression parameters={params.value}>a</ClosureExpression>
+          <FunctionCallExpression target="run" args={callArgs.value} />
+          {stc.FunctionCallExpression({
+            target: "compute",
+            typeArgs: ["u32"],
+            args: ["1", "2"],
+          })}
+        </List>
+      </SourceFile>
+    </Output>,
+  );
+
+  expect(printTree(tree, { tabWidth: 4 })).toBe(d`
+    demo!(1, 2)
+    json! {"ok": true}
+    |a| a
+    run(1)
+    compute::<u32>(1, 2)
+  `);
+
+  delimiter.value = "brace";
+  params.value = ["a", "b"];
+  callArgs.value = ["1", "2"];
+
+  expect(printTree(tree, { tabWidth: 4 })).toBe(d`
+    demo! {1, 2}
+    json! {"ok": true}
+    |a, b| a
+    run(1, 2)
+    compute::<u32>(1, 2)
+  `);
+
+  expect(
+    <Output>
+      <SourceFile path="narrow.rs" printWidth={24}>
+        <MacroCall name="println" args={['"Hello, {}!"', "very_long_name"]} />
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    println!(
+        "Hello, {}!",
+        very_long_name,
+    )
+  `);
+});

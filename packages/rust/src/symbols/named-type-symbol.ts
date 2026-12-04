@@ -1,0 +1,106 @@
+import {
+  createSymbol,
+  track,
+  TrackOpTypes,
+  trigger,
+  TriggerOpTypes,
+  watch,
+  type Namekey,
+  type OutputSpace,
+} from "@alloy-js/core";
+
+import {
+  RustOutputSymbol,
+  type RustOutputSymbolOptions,
+} from "./rust-output-symbol.js";
+
+/**
+ * Kinds of named Rust type declarations represented by {@link NamedTypeSymbol}.
+ */
+export type NamedTypeKind = "struct" | "enum" | "trait" | "type-alias";
+
+/**
+ * Options for constructing a {@link NamedTypeSymbol}.
+ */
+export interface NamedTypeSymbolOptions extends RustOutputSymbolOptions {}
+
+/**
+ * Symbol representing a named Rust type declaration (`struct`, `enum`, `trait`,
+ * or `type` alias), with dedicated member spaces for members and type parameters.
+ */
+export class NamedTypeSymbol extends RustOutputSymbol {
+  public static readonly memberSpaces: readonly string[] = [
+    "fields",
+    "members",
+    "associated-types",
+    "type-parameters",
+  ];
+
+  #typeKind: NamedTypeKind;
+  /**
+   * Kind of named type (`struct`, `enum`, `trait`, or `type-alias`).
+   *
+   * @reactive
+   */
+  get typeKind(): NamedTypeKind {
+    track(this, TrackOpTypes.GET, "typeKind");
+    return this.#typeKind;
+  }
+
+  set typeKind(value: NamedTypeKind) {
+    const old = this.#typeKind;
+    if (old === value) {
+      return;
+    }
+
+    this.#typeKind = value;
+    trigger(this, TriggerOpTypes.SET, "typeKind", value, old);
+  }
+
+  constructor(
+    name: string | Namekey,
+    spaces: OutputSpace[] | OutputSpace | undefined,
+    typeKind: NamedTypeKind,
+    options: NamedTypeSymbolOptions = {},
+  ) {
+    super(name, spaces, options);
+    this.#typeKind = typeKind;
+  }
+
+  /**
+   * Member space holding generic type parameters declared on this type.
+   */
+  get typeParameters(): OutputSpace {
+    return this.memberSpaceFor("type-parameters")!;
+  }
+
+  override copy(): NamedTypeSymbol {
+    const options = this.getCopyOptions();
+    const copy = createSymbol(
+      NamedTypeSymbol,
+      this.name,
+      undefined,
+      this.#typeKind,
+      {
+        ...options,
+        visibility: this.visibility,
+        symbolKind: this.symbolKind,
+        isAsync: this.isAsync,
+        isUnsafe: this.isUnsafe,
+        isConst: this.isConst,
+        isLocalImport: this.isLocalImport,
+      },
+    );
+    this.initializeCopy(copy);
+    this.syncRustPropertiesToCopy(copy);
+
+    watch(
+      () => this.typeKind,
+      (newValue) => {
+        copy.typeKind = newValue;
+      },
+    );
+
+    return copy;
+  }
+}

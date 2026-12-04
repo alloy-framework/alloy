@@ -76,6 +76,11 @@ interface ExplicitUseSlot {
   stopWatch: () => void;
 }
 
+interface ExternalExplicitUseEntry {
+  alias: string | undefined;
+  local: RustOutputSymbol;
+}
+
 interface TargetImportState {
   autoRecord?: RustImportedSymbol;
   autoPath?: string;
@@ -86,6 +91,11 @@ interface TargetImportState {
    * (`undefined` for unaliased `use path::Sym;`, string for `as Alias`).
    */
   explicitSlots: Map<string | undefined, ExplicitUseSlot>;
+  /**
+   * Caller-owned explicit `use` bindings (such as `pub use` re-exports) whose
+   * symbol lifecycle is managed by the caller.
+   */
+  externalExplicitEntries: Set<ExternalExplicitUseEntry>;
 }
 
 /**
@@ -328,6 +338,7 @@ export class RustModuleScope extends RustScopeBase {
       state = {
         autoRefCount: 0,
         explicitSlots: new Map(),
+        externalExplicitEntries: new Set(),
       };
       this.#importStates.set(targetSymbol, state);
     }
@@ -335,7 +346,7 @@ export class RustModuleScope extends RustScopeBase {
     state.autoRefCount++;
     state.autoPath = path;
 
-    if (state.explicitSlots.size > 0) {
+    if (this.#hasExplicitBindings(state)) {
       const preferred = this.#selectPreferredExplicitSymbol(state)!;
       this.#importedSymbols.set(targetSymbol, preferred);
       return preferred;
@@ -365,7 +376,7 @@ export class RustModuleScope extends RustScopeBase {
 
     if (state.autoRefCount === 0) {
       this.#deactivateAutoImport(state);
-      if (state.explicitSlots.size === 0) {
+      if (!this.#hasExplicitBindings(state)) {
         this.#importedSymbols.delete(targetSymbol);
         this.#importStates.delete(targetSymbol);
       }
@@ -394,6 +405,7 @@ export class RustModuleScope extends RustScopeBase {
       state = {
         autoRefCount: 0,
         explicitSlots: new Map(),
+        externalExplicitEntries: new Set(),
       };
       this.#importStates.set(targetSymbol, state);
     }
@@ -449,29 +461,86 @@ export class RustModuleScope extends RustScopeBase {
         currentState.explicitSlots.delete(alias);
       }
 
-      if (currentState.explicitSlots.size > 0) {
-        const nextPreferred =
-          this.#selectPreferredExplicitSymbol(currentState)!;
-        this.#importedSymbols.set(targetSymbol, nextPreferred);
-      } else if (
-        currentState.autoRefCount > 0 &&
-        currentState.autoPath !== undefined
-      ) {
-        this.#activateAutoImport(
-          targetSymbol,
-          currentState,
-          currentState.autoPath,
-        );
-      } else {
-        this.#importedSymbols.delete(targetSymbol);
-        this.#importStates.delete(targetSymbol);
-      }
+      this.#reconcileAfterExplicitRelease(targetSymbol, currentState);
     };
 
     return {
       symbol: slot.local,
       release,
     };
+  }
+
+  /**
+   * Register a caller-owned explicit `use` symbol (such as a `pub use`
+   * re-export) so references to `targetSymbol` in this module reuse that
+   * binding instead of emitting a duplicate automatic `use` statement.
+   *
+   * @internal
+   */
+  registerExplicitUseSymbol(
+    targetSymbol: RustOutputSymbol,
+    alias: string | undefined,
+    localSymbol: RustOutputSymbol,
+  ): () => void {
+    let state = this.#importStates.get(targetSymbol);
+    if (!state) {
+      state = {
+        autoRefCount: 0,
+        explicitSlots: new Map(),
+        externalExplicitEntries: new Set(),
+      };
+      this.#importStates.set(targetSymbol, state);
+    }
+
+    this.#deactivateAutoImport(state);
+
+    const entry: ExternalExplicitUseEntry = { alias, local: localSymbol };
+    state.externalExplicitEntries.add(entry);
+    const preferred = this.#selectPreferredExplicitSymbol(state)!;
+    this.#importedSymbols.set(targetSymbol, preferred);
+
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+
+      const currentState = this.#importStates.get(targetSymbol);
+      if (!currentState) {
+        return;
+      }
+      currentState.externalExplicitEntries.delete(entry);
+      this.#reconcileAfterExplicitRelease(targetSymbol, currentState);
+    };
+  }
+
+  #hasExplicitBindings(state: TargetImportState): boolean {
+    return (
+      state.explicitSlots.size > 0 || state.externalExplicitEntries.size > 0
+    );
+  }
+
+  #reconcileAfterExplicitRelease(
+    targetSymbol: RustOutputSymbol,
+    currentState: TargetImportState,
+  ): void {
+    if (this.#hasExplicitBindings(currentState)) {
+      const nextPreferred = this.#selectPreferredExplicitSymbol(currentState)!;
+      this.#importedSymbols.set(targetSymbol, nextPreferred);
+    } else if (
+      currentState.autoRefCount > 0 &&
+      currentState.autoPath !== undefined
+    ) {
+      this.#activateAutoImport(
+        targetSymbol,
+        currentState,
+        currentState.autoPath,
+      );
+    } else {
+      this.#importedSymbols.delete(targetSymbol);
+      this.#importStates.delete(targetSymbol);
+    }
   }
 
   #selectPreferredExplicitSymbol(
@@ -481,8 +550,17 @@ export class RustModuleScope extends RustScopeBase {
     if (unaliased) {
       return unaliased.local;
     }
+    for (const entry of state.externalExplicitEntries) {
+      if (entry.alias === undefined) {
+        return entry.local;
+      }
+    }
     const first = state.explicitSlots.values().next();
-    return first.done ? undefined : first.value.local;
+    if (!first.done) {
+      return first.value.local;
+    }
+    const firstExternal = state.externalExplicitEntries.values().next();
+    return firstExternal.done ? undefined : firstExternal.value.local;
   }
 
   #createLocalAliasSymbol(

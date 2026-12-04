@@ -7,6 +7,7 @@ import {
   Show,
   type Children,
   type Refkey,
+  type RefkeyableObject,
 } from "@alloy-js/core";
 
 import {
@@ -19,9 +20,10 @@ import {
  */
 export interface StructExpressionProps {
   /**
-   * Struct type path or refkey (e.g., `"User"`, `userRef`, `"Self"`).
+   * Struct type path, refkey, or refkeyable object (e.g., `"User"`, `userRef`,
+   * `"Self"`).
    */
-  type: Children | Refkey;
+  type: Children | Refkey | RefkeyableObject;
 
   /**
    * Optional functional update (struct spread) base expression (`..base`).

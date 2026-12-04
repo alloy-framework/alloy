@@ -1,4 +1,5 @@
 import {
+  createSymbolSlot,
   Declaration as CoreDeclaration,
   For,
   Indent,
@@ -61,8 +62,10 @@ function normalizeParameters(
  * ```
  */
 export function Parameter(props: ParameterProps): Children {
+  const TypeSlot = createSymbolSlot();
   const parameterSymbol = createParameterSymbol(props.name, {
     refkeys: props.refkey,
+    ...(props.type !== undefined ? { type: TypeSlot.firstSymbol } : {}),
   });
   onCleanup(() => parameterSymbol.delete());
 
@@ -77,7 +80,7 @@ export function Parameter(props: ParameterProps): Children {
         <Show when={props.type !== undefined}>
           {": "}
           {refPrefix}
-          {props.type}
+          <TypeSlot>{props.type}</TypeSlot>
         </Show>
       </RustActiveDeclarationContext.Provider>
     </CoreDeclaration>

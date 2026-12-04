@@ -1,4 +1,5 @@
 import {
+  createSymbolSlot,
   Declaration as CoreDeclaration,
   onCleanup,
   Show,
@@ -80,8 +81,10 @@ export function LetBinding(props: LetBindingProps): Children {
   }
 
   if (props.name !== undefined) {
+    const TypeSlot = createSymbolSlot();
     const varSymbol = createVariableSymbol(props.name, {
       refkeys: props.refkey,
+      ...(props.type !== undefined ? { type: TypeSlot.firstSymbol } : {}),
     });
     onCleanup(() => varSymbol.delete());
 
@@ -92,7 +95,7 @@ export function LetBinding(props: LetBindingProps): Children {
           <Name />
           <Show when={props.type !== undefined}>
             {": "}
-            {props.type}
+            <TypeSlot>{props.type}</TypeSlot>
           </Show>
           <Show when={props.children !== undefined}>
             {" = "}

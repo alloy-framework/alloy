@@ -5,12 +5,12 @@ import {
   createSymbolSlot,
   For,
   Indent,
-  isRefkey,
+  isRefkeyable,
   memo,
   onCleanup,
-  REFKEYABLE,
   Scope,
   Show,
+  toRefkey as coreToRefkey,
   type Children,
   type Refkey,
   type RefkeyableObject,
@@ -104,14 +104,11 @@ interface ImplBlockContentProps {
 }
 
 function isRefkeyTarget(value: unknown): value is Refkey | RefkeyableObject {
-  return (
-    isRefkey(value) ||
-    (typeof value === "object" && value !== null && REFKEYABLE in value)
-  );
+  return isRefkeyable(value);
 }
 
 function toRefkey(target: Refkey | RefkeyableObject): Refkey {
-  return isRefkey(target) ? target : target[REFKEYABLE]();
+  return coreToRefkey(target);
 }
 
 function findInlineTypeSymbol(

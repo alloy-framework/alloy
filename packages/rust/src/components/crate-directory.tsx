@@ -4,6 +4,8 @@ import {
   Scope,
   Show,
   SourceDirectory,
+  SourceDirectoryContext,
+  useContext,
   Wrap,
   type Children,
 } from "@alloy-js/core";
@@ -71,6 +73,56 @@ export interface CrateDirectoryProps {
   children?: Children;
 }
 
+interface CrateDirectoryInnerProps {
+  scope: RustCrateScope;
+  crateProps: CrateDirectoryProps;
+}
+
+function CrateDirectoryInner(props: CrateDirectoryInnerProps): Children {
+  const rootDirectory = useContext(SourceDirectoryContext);
+  const resolvedSrcDir = computed(() => {
+    if (props.crateProps.srcDir === null || props.crateProps.srcDir === "") {
+      return undefined;
+    }
+    return props.crateProps.srcDir ?? "src";
+  });
+
+  const context: CrateContextValue = {
+    scope: props.scope,
+    rootDirectory,
+    get name() {
+      return props.crateProps.name;
+    },
+    get version() {
+      return props.crateProps.version;
+    },
+    get edition() {
+      return props.crateProps.edition ?? "2021";
+    },
+    get crateType() {
+      return props.crateProps.crateType ?? "lib";
+    },
+    get srcDir() {
+      return resolvedSrcDir.value;
+    },
+  };
+
+  return (
+    <CrateContext.Provider value={context}>
+      <Wrap
+        when={resolvedSrcDir.value !== undefined}
+        with={SourceDirectory}
+        props={{ path: resolvedSrcDir.value ?? "src" }}
+      >
+        {props.crateProps.children}
+      </Wrap>
+      <Show when={props.crateProps.includeCargoToml ?? true}>
+        <CargoTomlFile dependencies={props.crateProps.dependencies} />
+      </Show>
+    </CrateContext.Provider>
+  );
+}
+
 /**
  * Root directory component for a Rust crate. Establishes a
  * {@link RustCrateScope} and reactive {@link CrateContext}, places Rust
@@ -93,47 +145,11 @@ export interface CrateDirectoryProps {
  */
 export function CrateDirectory(props: CrateDirectoryProps): Children {
   const scope = createScope(RustCrateScope, props.name, props.version);
-  const resolvedSrcDir = computed(() => {
-    if (props.srcDir === null || props.srcDir === "") {
-      return undefined;
-    }
-    return props.srcDir ?? "src";
-  });
-
-  const context: CrateContextValue = {
-    scope,
-    get name() {
-      return props.name;
-    },
-    get version() {
-      return props.version;
-    },
-    get edition() {
-      return props.edition ?? "2021";
-    },
-    get crateType() {
-      return props.crateType ?? "lib";
-    },
-    get srcDir() {
-      return resolvedSrcDir.value;
-    },
-  };
 
   return (
     <SourceDirectory path={props.path ?? "."}>
       <Scope value={scope}>
-        <CrateContext.Provider value={context}>
-          <Wrap
-            when={resolvedSrcDir.value !== undefined}
-            with={SourceDirectory}
-            props={{ path: resolvedSrcDir.value ?? "src" }}
-          >
-            {props.children}
-          </Wrap>
-          <Show when={props.includeCargoToml ?? true}>
-            <CargoTomlFile dependencies={props.dependencies} />
-          </Show>
-        </CrateContext.Provider>
+        <CrateDirectoryInner scope={scope} crateProps={props} />
       </Scope>
     </SourceDirectory>
   );

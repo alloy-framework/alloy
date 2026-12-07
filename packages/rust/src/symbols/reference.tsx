@@ -45,6 +45,20 @@ function isTypeNamespaceSymbol(symbol: RustOutputSymbol): boolean {
   return symbol.spaces.some((space) => space.key === "types");
 }
 
+function getSpaceKeysForSymbol(
+  symbol: RustOutputSymbol,
+): ("types" | "values")[] {
+  const dealiasSym = symbol.dealias();
+  const hasValueCtor =
+    (dealiasSym instanceof NamedTypeSymbol && dealiasSym.hasValueConstructor) ||
+    (symbol.spaces.some((s) => s.key === "types") &&
+      symbol.spaces.some((s) => s.key === "values"));
+  if (hasValueCtor) {
+    return ["types", "values"];
+  }
+  return [isTypeNamespaceSymbol(symbol) ? "types" : "values"];
+}
+
 function isTypePosition(symbol: RustOutputSymbol): boolean {
   return (
     !symbol.hasTypeSymbol &&
@@ -131,20 +145,20 @@ export function ref(
       );
 
     let localSymbol: RustOutputSymbol | undefined;
-    let qualifiedPreludePrefix: string | undefined;
+    let qualifiedPrefix: string | undefined;
+    const spaceKeys = getSpaceKeysForSymbol(lexicalDeclaration);
 
     if (skipPreludeImport) {
-      const isTypeNs = isTypeNamespaceSymbol(lexicalDeclaration);
       if (
         isPreludeNameShadowed(
           declarationName,
-          isTypeNs,
+          spaceKeys,
           currentScope,
           currentModuleScope,
           lexicalDeclaration,
         )
       ) {
-        qualifiedPreludePrefix = buildModulePath(
+        qualifiedPrefix = buildModulePath(
           toRustCrateIdent(targetCrate.name),
           targetModule instanceof RustModuleScope ? targetModule : undefined,
         );
@@ -183,17 +197,33 @@ export function ref(
         toRustCrateIdent(targetCrate.name),
         resolvedTargetModule,
       );
-      localSymbol = untrack(() =>
-        currentModuleScope.addUse(externalCratePath, lexicalDeclaration),
-      );
-      onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
 
-      if (sourceCrate instanceof RustCrateScope && !targetCrate.builtin) {
+      if (
+        sourceCrate instanceof RustCrateScope &&
+        !targetCrate.builtin &&
+        sourceCrate.binaryForCrate !== targetCrate
+      ) {
+        const depOwner = sourceCrate.binaryForCrate ?? sourceCrate;
         const depSpec = targetCrate.version ?? "*";
-        untrack(() => sourceCrate.addDependency(targetCrate.name, depSpec));
-        onCleanup(() =>
-          sourceCrate.removeDependency(targetCrate.name, depSpec),
+        untrack(() => depOwner.addDependency(targetCrate.name, depSpec));
+        onCleanup(() => depOwner.removeDependency(targetCrate.name, depSpec));
+      }
+
+      if (
+        isShadowedInEnclosingScopes(
+          declarationName,
+          spaceKeys,
+          currentScope,
+          currentModuleScope,
+          lexicalDeclaration,
+        )
+      ) {
+        qualifiedPrefix = externalCratePath;
+      } else {
+        localSymbol = untrack(() =>
+          currentModuleScope.addUse(externalCratePath, lexicalDeclaration),
         );
+        onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
       }
     } else if (
       isSameCrate &&
@@ -228,13 +258,35 @@ export function ref(
         );
       }
 
-      if (!arraysEqual(targetSegments, currentSegments)) {
-        const sameCratePath = buildModulePath("crate", targetModule);
+      const sameCratePath = buildModulePath("crate", targetModule);
+      if (
+        isShadowedInEnclosingScopes(
+          declarationName,
+          spaceKeys,
+          currentScope,
+          currentModuleScope,
+          lexicalDeclaration,
+        )
+      ) {
+        qualifiedPrefix = sameCratePath;
+      } else if (!arraysEqual(targetSegments, currentSegments)) {
         localSymbol = untrack(() =>
           currentModuleScope.addUse(sameCratePath, lexicalDeclaration),
         );
         onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
       }
+    } else if (
+      declarationScope instanceof RustModuleScope &&
+      declarationScope === currentModuleScope &&
+      isShadowedInEnclosingScopes(
+        declarationName,
+        spaceKeys,
+        currentScope,
+        currentModuleScope,
+        lexicalDeclaration,
+      )
+    ) {
+      qualifiedPrefix = buildModulePath("crate", currentModuleScope);
     }
 
     const emittedSymbol =
@@ -246,29 +298,56 @@ export function ref(
         lexicalDeclaration,
         localSymbol ?? lexicalDeclaration,
         memberPath,
-        qualifiedPreludePrefix,
+        qualifiedPrefix,
       ),
       emittedSymbol,
     ];
   });
 }
 
-function isPreludeNameShadowed(
+function isShadowedInEnclosingScopes(
   name: string,
-  isTypeNs: boolean,
+  spaceKeys: readonly ("types" | "values")[],
   currentScope: RustScopeBase,
   currentModuleScope: RustModuleScope,
   targetSymbol: RustOutputSymbol,
 ): boolean {
-  const spaceKey = isTypeNs ? "types" : "values";
+  let cursor: RustScopeBase | undefined = currentScope;
+
+  while (cursor && cursor !== currentModuleScope) {
+    for (const spaceKey of spaceKeys) {
+      const space = cursor.spaceFor(spaceKey);
+      if (space) {
+        for (const sym of space) {
+          if (sym !== targetSymbol && sym.name === name) {
+            return true;
+          }
+        }
+      }
+    }
+    cursor = cursor.parent as RustScopeBase | undefined;
+  }
+
+  return false;
+}
+
+function isPreludeNameShadowed(
+  name: string,
+  spaceKeys: readonly ("types" | "values")[],
+  currentScope: RustScopeBase,
+  currentModuleScope: RustModuleScope,
+  targetSymbol: RustOutputSymbol,
+): boolean {
   let cursor: RustScopeBase | undefined = currentScope;
 
   while (cursor) {
-    const space = cursor.spaceFor(spaceKey);
-    if (space) {
-      for (const sym of space) {
-        if (sym !== targetSymbol && sym.name === name) {
-          return true;
+    for (const spaceKey of spaceKeys) {
+      const space = cursor.spaceFor(spaceKey);
+      if (space) {
+        for (const sym of space) {
+          if (sym !== targetSymbol && sym.name === name) {
+            return true;
+          }
         }
       }
     }
@@ -281,7 +360,13 @@ function isPreludeNameShadowed(
   return currentModuleScope.hasExplicitUseName(name);
 }
 
-function validateSymbolReachable(
+/**
+ * Validate that a resolved symbol is not nested inside an unreachable lexical,
+ * generic, or trait-impl scope.
+ *
+ * @internal
+ */
+export function validateSymbolReachable(
   pathDown: RustScopeBase[],
   symbol: RustOutputSymbol,
 ): void {
@@ -298,7 +383,13 @@ function validateSymbolReachable(
   }
 }
 
-const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
+/**
+ * Rust member resolver enforcing member ownership, value-level receivers for
+ * struct fields, and cross-module member visibility.
+ *
+ * @internal
+ */
+export const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
   function (
     owner: RustOutputSymbol,
     member: RustOutputSymbol,

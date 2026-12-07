@@ -244,6 +244,81 @@ it("aliases colliding use-imports from two different modules", () => {
   });
 });
 
+it("deconflicts unit and tuple structs (hasValueConstructor) against same-named functions locally and across imports", () => {
+  const localStructRef = refkey();
+  const localFnRef = refkey();
+
+  expect(
+    <Output nameConflictResolver={rustNameConflictResolver}>
+      <SourceFile path="lib.rs">
+        <Declaration
+          name="Marker"
+          nameKind="struct"
+          hasValueConstructor
+          refkey={localStructRef}
+        >
+          struct <Name />;
+        </Declaration>
+        <hbr />
+        <Declaration name="Marker" nameKind="function" refkey={localFnRef}>
+          fn <Name />
+          () {"{}"}
+        </Declaration>
+        <hbr />
+        fn demo() {"{"} let _: {localStructRef} = {localStructRef}; {localFnRef}
+        (); {"}"}
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    struct Marker;
+    fn Marker_2() {}
+    fn demo() { let _: Marker = Marker; Marker_2(); }
+  `);
+
+  // Imported unit struct colliding with local function in values namespace
+  const importedUnitRef = refkey();
+  const localValFnRef = refkey();
+
+  expect(
+    <Output nameConflictResolver={rustNameConflictResolver}>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="other.rs" pub>
+          <Declaration
+            name="Token"
+            nameKind="struct"
+            pub
+            hasValueConstructor
+            refkey={importedUnitRef}
+          >
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <Declaration name="Token" nameKind="function" refkey={localValFnRef}>
+            fn <Name />
+            () {"{}"}
+          </Declaration>
+          <hbr />
+          fn demo() {"{"} let _: {importedUnitRef} = {importedUnitRef};{" "}
+          {localValFnRef}(); {"}"}
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "other.rs": d`
+      pub struct Token;
+    `,
+    "lib.rs": d`
+      pub mod other;
+
+      use crate::other::Token as Token_2;
+
+      fn Token() {}
+      fn demo() { let _: Token_2 = Token_2; Token(); }
+    `,
+  });
+});
+
 it("reclaims plain names when a conflicting symbol is removed", () => {
   const binder = createOutputBinder({
     nameConflictResolver: rustNameConflictResolver,

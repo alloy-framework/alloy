@@ -82,6 +82,7 @@ export function ModuleDirectory(props: ModuleDirectoryProps): Children {
     const modName = segments[0];
     const acquired = scopeParent.acquireChildModule(modName, {
       scopeName: fullPath,
+      kind: "directory",
       pub: props.pub,
       attributes: props.attributes,
       refkey: props.refkey,

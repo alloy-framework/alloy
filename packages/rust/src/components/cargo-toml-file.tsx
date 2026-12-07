@@ -3,7 +3,9 @@ import {
   For,
   memo,
   Show,
+  SourceDirectoryContext,
   SourceFile,
+  Wrap,
   type Children,
 } from "@alloy-js/core";
 
@@ -56,9 +58,53 @@ export interface CargoTomlFileProps {
   dependencies?: Record<string, CrateDependency>;
 }
 
+const TOML_BARE_KEY = /^[A-Za-z0-9_-]+$/;
+
+function tomlString(value: string): string {
+  let escaped = "";
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    const codePoint = value.charCodeAt(i);
+    switch (ch) {
+      case "\\":
+        escaped += "\\\\";
+        break;
+      case '"':
+        escaped += '\\"';
+        break;
+      case "\b":
+        escaped += "\\b";
+        break;
+      case "\t":
+        escaped += "\\t";
+        break;
+      case "\n":
+        escaped += "\\n";
+        break;
+      case "\f":
+        escaped += "\\f";
+        break;
+      case "\r":
+        escaped += "\\r";
+        break;
+      default:
+        if (codePoint < 0x20 || codePoint === 0x7f) {
+          escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
+        } else {
+          escaped += ch;
+        }
+    }
+  }
+  return `"${escaped}"`;
+}
+
+function tomlKey(key: string): string {
+  return TOML_BARE_KEY.test(key) ? key : tomlString(key);
+}
+
 function renderDependency(dependency: CrateDependency): string {
   if (typeof dependency === "string") {
-    return `"${dependency}"`;
+    return tomlString(dependency);
   }
 
   const fields: string[] = [];
@@ -67,13 +113,13 @@ function renderDependency(dependency: CrateDependency): string {
     fields.push("workspace = true");
   }
   if (dependency.version !== undefined) {
-    fields.push(`version = "${dependency.version}"`);
+    fields.push(`version = ${tomlString(dependency.version)}`);
   }
   if (dependency.package !== undefined) {
-    fields.push(`package = "${dependency.package}"`);
+    fields.push(`package = ${tomlString(dependency.package)}`);
   }
   if (dependency.path !== undefined) {
-    fields.push(`path = "${dependency.path}"`);
+    fields.push(`path = ${tomlString(dependency.path)}`);
   }
   if (dependency.defaultFeatures !== undefined) {
     fields.push(`default-features = ${dependency.defaultFeatures}`);
@@ -82,7 +128,9 @@ function renderDependency(dependency: CrateDependency): string {
     const sortedFeatures = [...dependency.features].sort((left, right) =>
       left.localeCompare(right),
     );
-    fields.push(`features = ["${sortedFeatures.join('", "')}"]`);
+    fields.push(
+      `features = [${sortedFeatures.map((f) => tomlString(f)).join(", ")}]`,
+    );
   }
   if (dependency.optional !== undefined) {
     fields.push(`optional = ${dependency.optional}`);
@@ -92,9 +140,10 @@ function renderDependency(dependency: CrateDependency): string {
 }
 
 /**
- * Emits a `Cargo.toml` manifest file for a Rust crate, inheriting metadata
- * from the enclosing {@link CrateContext} when omitted and merging external
- * crate dependencies (including feature lists) with explicit `dependencies`.
+ * Emits a `Cargo.toml` manifest file anchored at the crate root, inheriting
+ * metadata from the enclosing {@link CrateContext} when omitted and merging
+ * external crate dependencies (including feature lists) with explicit
+ * `dependencies`.
  *
  * Omits redundant `[lib]` / `[[bin]]` sections when using Cargo's standard
  * `src/lib.rs` or `src/main.rs` layout.
@@ -155,9 +204,9 @@ export function CargoTomlFile(props: CargoTomlFileProps): Children {
       <>
         {code`
           [package]
-          name = "${pkgName}"
-          version = "${version}"
-          edition = "${edition}"
+          name = ${tomlString(pkgName)}
+          version = ${tomlString(version)}
+          edition = ${tomlString(edition)}
         `}
         <Show when={!isStandardSrcLayout}>
           <hbr />
@@ -165,14 +214,14 @@ export function CargoTomlFile(props: CargoTomlFileProps): Children {
           <Show when={crateType === "bin"}>
             {code`
               [[bin]]
-              name = "${pkgName}"
-              path = "${srcPrefix}main.rs"
+              name = ${tomlString(pkgName)}
+              path = ${tomlString(`${srcPrefix}main.rs`)}
             `}
           </Show>
           <Show when={crateType !== "bin"}>
             {code`
               [lib]
-              path = "${srcPrefix}lib.rs"
+              path = ${tomlString(`${srcPrefix}lib.rs`)}
             `}
           </Show>
         </Show>
@@ -183,7 +232,7 @@ export function CargoTomlFile(props: CargoTomlFileProps): Children {
           <hbr />
           <For each={sortedDependencies} hardline>
             {([name, dependency]) =>
-              code`${name} = ${renderDependency(dependency)}`
+              code`${tomlKey(name)} = ${renderDependency(dependency)}`
             }
           </For>
         </Show>
@@ -191,9 +240,17 @@ export function CargoTomlFile(props: CargoTomlFileProps): Children {
     );
   });
 
+  const rootDir = crate?.rootDirectory;
+
   return (
-    <SourceFile path="Cargo.toml" filetype="toml">
-      {content}
-    </SourceFile>
+    <Wrap
+      when={rootDir !== undefined}
+      with={SourceDirectoryContext.Provider}
+      props={rootDir ? { value: rootDir } : undefined}
+    >
+      <SourceFile path="Cargo.toml" filetype="toml">
+        {content}
+      </SourceFile>
+    </Wrap>
   );
 }

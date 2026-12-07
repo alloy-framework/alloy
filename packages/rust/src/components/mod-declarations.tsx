@@ -6,6 +6,7 @@ import { VisibilityPrefix, type RustVisibilityProps } from "./visibility.jsx";
 
 interface ModDeclarationLineProps extends RustVisibilityProps {
   name: string;
+  pathAttribute?: string;
   attributes?: Children[];
 }
 
@@ -23,6 +24,10 @@ export interface ModDeclarationsProps {
 function ModDeclarationLine(props: ModDeclarationLineProps): Children {
   return (
     <>
+      <Show when={props.pathAttribute !== undefined}>
+        {code`#[path = "${props.pathAttribute}"]`}
+        <hbr />
+      </Show>
       <Show when={Boolean(props.attributes && props.attributes.length > 0)}>
         <For each={props.attributes!} hardline>
           {(attr) => attr}
@@ -38,7 +43,9 @@ function ModDeclarationLine(props: ModDeclarationLineProps): Children {
 /**
  * Renders sorted `mod <name>;` declarations for all child modules registered
  * on the given {@link RustModuleScope} (including {@link RustCrateScope}).
- * Keyword module names are escaped with {@link escapeRustIdentifier}.
+ * Keyword module names are escaped with {@link escapeRustIdentifier}, and
+ * non-raw keyword modules (`self`, `Self`, `super`, `crate`) include an
+ * explicit `#[path = "..."]` attribute matching their emitted file/directory.
  *
  * @example
  * ```tsx
@@ -63,6 +70,7 @@ export function ModDeclarations(props: ModDeclarationsProps): Children {
         {(declaration) => (
           <ModDeclarationLine
             name={declaration.name}
+            pathAttribute={declaration.pathAttribute}
             pub={declaration.pub}
             attributes={declaration.attributes}
           />

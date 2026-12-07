@@ -481,6 +481,202 @@ it("wraps grouped UseStatements with rustfmt indentation and trailing comma unde
   });
 });
 
+it("escapes TOML basic strings including Windows paths and anchors standalone CargoTomlFile at crate root under default srcDir", () => {
+  expect(
+    <Output>
+      <CrateDirectory name="win_app" path="win_app" includeCargoToml={false}>
+        <CargoTomlFile
+          dependencies={{
+            local_dep: { path: 'C:\\temp\\my "crate"\nline2' },
+          }}
+        />
+        <SourceFile path="lib.rs">pub fn ok() {"{}"}</SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "win_app/Cargo.toml": d`
+      [package]
+      name = "win_app"
+      version = "0.1.0"
+      edition = "2021"
+
+      [dependencies]
+      local_dep = { path = "C:\\\\temp\\\\my \\"crate\\"\\nline2" }
+    `,
+    "win_app/src/lib.rs": d`
+      pub fn ok() {}
+    `,
+  });
+});
+
+it("emits #[path] for non-raw keyword modules and treats nested api/lib.rs as a child module", () => {
+  const selfItemRef = refkey();
+  const crateDirItemRef = refkey();
+  const nestedLibItemRef = refkey();
+
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="lib.rs">
+          type A = {selfItemRef};
+          <hbr />
+          type B = {crateDirItemRef};
+          <hbr />
+          type C = {nestedLibItemRef};
+        </SourceFile>
+        <SourceFile path="self.rs" pub>
+          <Declaration
+            name="SelfItem"
+            nameKind="struct"
+            pub
+            refkey={selfItemRef}
+          >
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <ModuleDirectory path="crate" pub>
+          <SourceFile path="mod.rs">
+            <Declaration
+              name="CrateItem"
+              nameKind="struct"
+              pub
+              refkey={crateDirItemRef}
+            >
+              struct <Name />;
+            </Declaration>
+          </SourceFile>
+        </ModuleDirectory>
+        <ModuleDirectory path="api" pub>
+          <SourceFile path="mod.rs" />
+          <SourceFile path="lib.rs" pub>
+            <Declaration
+              name="NestedLib"
+              nameKind="struct"
+              pub
+              refkey={nestedLibItemRef}
+            >
+              struct <Name />;
+            </Declaration>
+          </SourceFile>
+        </ModuleDirectory>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "lib.rs": d`
+      pub mod api;
+      #[path = "crate/mod.rs"]
+      pub mod crate_;
+      #[path = "self.rs"]
+      pub mod self_;
+
+      use crate::api::lib::NestedLib;
+      use crate::crate_::CrateItem;
+      use crate::self_::SelfItem;
+
+      type A = SelfItem;
+      type B = CrateItem;
+      type C = NestedLib;
+    `,
+    "self.rs": d`
+      pub struct SelfItem;
+    `,
+    "crate/mod.rs": d`
+      pub struct CrateItem;
+    `,
+    "api/mod.rs": d`
+      pub mod lib;
+    `,
+    "api/lib.rs": d`
+      pub struct NestedLib;
+    `,
+  });
+});
+
+it("separates lib.rs and main.rs targets in the same CrateDirectory and evaluates SourceFile function children in its own scope", () => {
+  const libItemRef = refkey();
+  const subItemRef = refkey();
+  const extRef = refkey();
+
+  expect(
+    <Output>
+      <CrateDirectory
+        name="ext_log"
+        version="0.5"
+        path="vendor/ext_log"
+        includeCargoToml={false}
+      >
+        <SourceFile path="lib.rs">
+          <Declaration name="Logger" nameKind="struct" pub refkey={extRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+      </CrateDirectory>
+      <CrateDirectory name="my-pkg" path="my-pkg">
+        <SourceFile path="lib.rs">
+          <Declaration name="Engine" nameKind="struct" pub refkey={libItemRef}>
+            struct <Name />;
+          </Declaration>
+          <hbr />
+          type S = {subItemRef};
+        </SourceFile>
+        <SourceFile path="sub.rs" pub>
+          {() => {
+            const sym = createStructSymbol("SubItem", {
+              pub: true,
+              refkeys: subItemRef,
+            });
+            return (
+              <Declaration symbol={sym}>
+                struct <Name />;
+              </Declaration>
+            );
+          }}
+        </SourceFile>
+        <SourceFile path="main.rs">
+          fn main() {"{"}
+          <hbr />
+          {"    "}let _: ({libItemRef}, {subItemRef}, {extRef});
+          <hbr />
+          {"}"}
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "vendor/ext_log/src/lib.rs": d`
+      pub struct Logger;
+    `,
+    "my-pkg/Cargo.toml": d`
+      [package]
+      name = "my-pkg"
+      version = "0.1.0"
+      edition = "2021"
+
+      [dependencies]
+      ext_log = "0.5"
+    `,
+    "my-pkg/src/lib.rs": d`
+      pub mod sub;
+
+      use crate::sub::SubItem;
+
+      pub struct Engine;
+      type S = SubItem;
+    `,
+    "my-pkg/src/sub.rs": d`
+      pub struct SubItem;
+    `,
+    "my-pkg/src/main.rs": d`
+      use ext_log::Logger;
+      use my_pkg::Engine;
+      use my_pkg::sub::SubItem;
+
+      fn main() {
+          let _: (Engine, SubItem, Logger);
+      }
+    `,
+  });
+});
+
 it("provides working stc wrappers, RefkeyableObject references, VisibilityPrefix, and createRustTestWrapper", () => {
   const { Wrapper, defkey } = createRustTestWrapper({
     namePolicy: createRustNamePolicy(),

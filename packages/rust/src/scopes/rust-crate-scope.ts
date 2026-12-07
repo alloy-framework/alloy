@@ -63,6 +63,14 @@ export interface RustCrateScopeOptions extends OutputScopeOptions {
    * `alloc`) that should not be added to `Cargo.toml` dependencies.
    */
   builtin?: boolean;
+
+  /**
+   * When this scope represents a binary target (`main.rs`) co-located inside a
+   * library crate, points to the sibling library {@link RustCrateScope}.
+   * References from the binary target to the library emit `use <crate_ident>::...;`
+   * without adding the crate to its own `Cargo.toml` `[dependencies]`.
+   */
+  binaryForCrate?: RustCrateScope;
 }
 
 function toDependencyDetails(dep: CrateDependency): CrateDependencyDetails {
@@ -157,6 +165,8 @@ export function mergeCrateDependencies(
 export class RustCrateScope extends RustModuleScope {
   #version: string | undefined;
   #builtin: boolean;
+  #binaryForCrate: RustCrateScope | undefined;
+  #hasLibRoot = false;
   #dependencies = shallowReactive<Map<string, CrateDependency>>(new Map());
   #dependencyEntries = new Map<string, CrateDependency[]>();
 
@@ -172,6 +182,7 @@ export class RustCrateScope extends RustModuleScope {
     });
     this.#version = version;
     this.#builtin = options.builtin ?? false;
+    this.#binaryForCrate = options.binaryForCrate;
   }
 
   /**
@@ -186,6 +197,27 @@ export class RustCrateScope extends RustModuleScope {
    */
   get builtin(): boolean {
     return this.#builtin;
+  }
+
+  /**
+   * Sibling library crate scope when this scope represents a co-located binary
+   * target (`main.rs` alongside `lib.rs` in the same package).
+   */
+  get binaryForCrate(): RustCrateScope | undefined {
+    return this.#binaryForCrate;
+  }
+
+  /**
+   * Whether a `lib.rs` root source file has been mounted in this crate scope.
+   *
+   * @internal
+   */
+  get hasLibRoot(): boolean {
+    return this.#hasLibRoot;
+  }
+
+  set hasLibRoot(value: boolean) {
+    this.#hasLibRoot = value;
   }
 
   override get enclosingCrate(): RustCrateScope {

@@ -91,6 +91,12 @@ export interface DeclarationPropsWithInfo
    * Arbitrary metadata attached to the created symbol.
    */
   metadata?: Record<string, unknown>;
+
+  /**
+   * For `nameKind="struct"`, whether the struct is a unit or tuple struct that
+   * also introduces a value constructor in the `values` namespace.
+   */
+  hasValueConstructor?: boolean;
 }
 
 /**
@@ -158,7 +164,10 @@ export function Declaration(props: DeclarationProps): Children {
 
     switch (rustNameKind) {
       case "struct":
-        sym = createStructSymbol(props.name, factoryOpts);
+        sym = createStructSymbol(props.name, {
+          ...factoryOpts,
+          hasValueConstructor: props.hasValueConstructor,
+        });
         break;
       case "enum":
         sym = createEnumSymbol(props.name, factoryOpts);

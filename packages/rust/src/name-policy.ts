@@ -93,6 +93,15 @@ const SNAKE_CASE_OPTIONS = {
 };
 
 /**
+ * Check whether `name` is one of the four Rust keywords (`crate`, `self`,
+ * `super`, `Self`) that cannot be escaped with raw identifier syntax (`r#...`)
+ * and must be suffixed with `_` instead.
+ */
+export function isNonRawRustKeyword(name: string): boolean {
+  return NON_RAW_KEYWORDS.has(name);
+}
+
+/**
  * Escape a Rust identifier if it collides with a strict or reserved keyword.
  *
  * - Raw-escapable keywords are prefixed with `r#` (e.g., `"type"` -> `"r#type"`).

@@ -18,6 +18,7 @@ import {
 } from "@alloy-js/core";
 import { join } from "pathe";
 
+import { useCrateContext } from "../context/crate-context.jsx";
 import {
   useRustFormatOptions,
   type RustFormatOptions,
@@ -85,6 +86,12 @@ interface PrefixedLinesProps {
   prefix: string;
 }
 
+interface SourceFileBodyProps {
+  scope: RustModuleScope;
+  doc?: Children;
+  children?: Children;
+}
+
 function PrefixedLines(props: PrefixedLinesProps): Children {
   const lines = computed(() => props.text.split("\n"));
   return (
@@ -117,39 +124,61 @@ function SourceFileHeader(props: SourceFileHeaderProps): Children {
   );
 }
 
-function isCrateRootFile(path: string): boolean {
-  const segments = path.split("/").filter((segment) => segment.length > 0);
-  if (segments.length !== 1) {
-    return false;
-  }
-  return segments[0] === "lib.rs" || segments[0] === "main.rs";
-}
+function SourceFileBody(props: SourceFileBodyProps): Children {
+  const resolvedChildren = memo(() =>
+    childrenArray(() => props.children, { preserveFragments: true }),
+  );
+  const hasChildren = computed(() =>
+    resolvedChildren().some(
+      (child) =>
+        child !== undefined &&
+        child !== null &&
+        child !== false &&
+        child !== true &&
+        child !== "",
+    ),
+  );
+  const hasMods = computed(() => props.scope.childModules.size > 0);
+  const hasImports = computed(() => props.scope.imports.size > 0);
+  const hasDoc = computed(() => props.doc !== undefined);
 
-function isModRootFile(path: string): boolean {
-  const segments = path.split("/").filter((segment) => segment.length > 0);
-  return segments.length === 1 && segments[0] === "mod.rs";
-}
-
-function isModuleRootPath(path: string): boolean {
-  const fileName = path.split("/").pop() ?? path;
   return (
-    fileName === "lib.rs" || fileName === "main.rs" || fileName === "mod.rs"
+    <>
+      <Show when={hasDoc.value}>
+        {memo(() =>
+          typeof props.doc === "string" ? (
+            <PrefixedLines text={props.doc} prefix="//!" />
+          ) : (
+            props.doc
+          ),
+        )}
+        <Show when={hasMods.value || hasImports.value || hasChildren.value}>
+          <hbr />
+          <hbr />
+        </Show>
+      </Show>
+      <Show when={hasMods.value}>
+        <ModDeclarations scope={props.scope} />
+        <Show when={hasImports.value || hasChildren.value}>
+          <hbr />
+          <hbr />
+        </Show>
+      </Show>
+      <Show when={hasImports.value}>
+        <UseStatements />
+        <Show when={hasChildren.value}>
+          <hbr />
+          <hbr />
+        </Show>
+      </Show>
+      {resolvedChildren}
+    </>
   );
 }
 
-function getStandaloneModuleName(path: string): string {
+function getSingleSegmentFileName(path: string): string | undefined {
   const segments = path.split("/").filter((segment) => segment.length > 0);
-  const fileName = segments[segments.length - 1] ?? path;
-  return fileName.endsWith(".rs") ? fileName.slice(0, -".rs".length) : fileName;
-}
-
-function isDirectStandaloneModulePath(path: string): boolean {
-  const segments = path.split("/").filter((segment) => segment.length > 0);
-  return (
-    segments.length === 1 &&
-    segments[0].endsWith(".rs") &&
-    !isModuleRootPath(path)
-  );
+  return segments.length === 1 ? segments[0] : undefined;
 }
 
 /**
@@ -158,12 +187,17 @@ function isDirectStandaloneModulePath(path: string): boolean {
  * doc comments, and idiomatic 4-space Rust indentation (configurable via
  * {@link RustFormatOptions}).
  *
- * - Root files (`lib.rs`/`main.rs` inside `CrateDirectory`, `mod.rs` inside
- *   `ModuleDirectory`) share their enclosing logical module scope directly.
- * - Standalone `.rs` files (e.g., `models.rs`, `api.rs`) register a child
- *   module and module symbol on the enclosing module scope (and automatically
- *   pair with a sibling `<ModuleDirectory path="api">` for Rust 2018+ module
- *   layout), cleaning up on unmount.
+ * - Crate roots (`lib.rs` in a library crate, or `main.rs` in a binary-only
+ *   crate) share the enclosing {@link RustCrateScope}. When `main.rs` coexists
+ *   with a library crate (`crateType === "lib"` or a sibling `lib.rs`), it gets
+ *   its own binary target {@link RustCrateScope} so library items are imported
+ *   via `use <crate_ident>::...;`.
+ * - Directory module roots (`mod.rs` inside `ModuleDirectory`) share their
+ *   enclosing {@link RustModuleScope}.
+ * - Standalone `.rs` files (including `lib.rs` or `main.rs` nested inside a
+ *   `ModuleDirectory`) register a child module and module symbol on the
+ *   enclosing module scope (pairing with any sibling `ModuleDirectory` of the
+ *   same name for Rust 2018+ layout) and clean up on unmount.
  *
  * @example
  * ```tsx
@@ -185,23 +219,55 @@ export function SourceFile(props: SourceFileProps): Children {
   const parentScope = useScope();
   const scopeParent =
     parentScope instanceof RustModuleScope ? parentScope : undefined;
+  const crateContext = useCrateContext();
+  const singleFile = getSingleSegmentFileName(props.path);
 
   let scope: RustModuleScope;
 
-  if (scopeParent instanceof RustCrateScope && isCrateRootFile(props.path)) {
-    // Share the crate root's logical module scope directly for lib.rs / main.rs
+  if (scopeParent instanceof RustCrateScope && singleFile === "lib.rs") {
+    scopeParent.hasLibRoot = true;
+    onCleanup(() => {
+      scopeParent.hasLibRoot = false;
+    });
     scope = scopeParent;
+  } else if (
+    scopeParent instanceof RustCrateScope &&
+    singleFile === "main.rs"
+  ) {
+    // In Cargo, `main.rs` in a library crate (or alongside `lib.rs`) is a
+    // separate binary crate target that imports from the library via
+    // `use <crate_ident>::...;`. A binary-only crate (`crateType === "bin"`
+    // without `lib.rs`) uses the crate root scope directly.
+    if (crateContext?.crateType !== "bin" || scopeParent.hasLibRoot) {
+      scope = createScope(
+        RustCrateScope,
+        scopeParent.name,
+        scopeParent.version,
+        {
+          binder: scopeParent.binder,
+          binaryForCrate: scopeParent,
+        },
+      );
+    } else {
+      scope = scopeParent;
+    }
   } else if (
     scopeParent &&
     !(scopeParent instanceof RustCrateScope) &&
-    isModRootFile(props.path)
+    singleFile === "mod.rs"
   ) {
     // Share the ModuleDirectory's logical module scope directly for mod.rs
     scope = scopeParent;
-  } else if (scopeParent && isDirectStandaloneModulePath(props.path)) {
-    const modName = getStandaloneModuleName(props.path);
+  } else if (
+    scopeParent &&
+    singleFile !== undefined &&
+    singleFile.endsWith(".rs") &&
+    singleFile !== "mod.rs"
+  ) {
+    const modName = singleFile.slice(0, -".rs".length);
     const acquired = scopeParent.acquireChildModule(modName, {
       scopeName: fullPath,
+      kind: "file",
       pub: props.pub,
       attributes: props.attributes,
       refkey: props.refkey,
@@ -234,23 +300,6 @@ export function SourceFile(props: SourceFileProps): Children {
     insertFinalNewLine: props.insertFinalNewLine,
   });
 
-  const resolvedChildren = memo(() =>
-    childrenArray(() => props.children, { preserveFragments: true }),
-  );
-  const hasChildren = computed(() =>
-    resolvedChildren().some(
-      (child) =>
-        child !== undefined &&
-        child !== null &&
-        child !== false &&
-        child !== true &&
-        child !== "",
-    ),
-  );
-  const hasMods = computed(() => scope.childModules.size > 0);
-  const hasImports = computed(() => scope.imports.size > 0);
-  const hasDoc = computed(() => props.doc !== undefined);
-
   return (
     <CoreSourceFile
       path={props.path}
@@ -267,34 +316,9 @@ export function SourceFile(props: SourceFileProps): Children {
       }
     >
       <Scope value={scope}>
-        <Show when={hasDoc.value}>
-          {memo(() =>
-            typeof props.doc === "string" ? (
-              <PrefixedLines text={props.doc} prefix="//!" />
-            ) : (
-              props.doc
-            ),
-          )}
-          <Show when={hasMods.value || hasImports.value || hasChildren.value}>
-            <hbr />
-            <hbr />
-          </Show>
-        </Show>
-        <Show when={hasMods.value}>
-          <ModDeclarations scope={scope} />
-          <Show when={hasImports.value || hasChildren.value}>
-            <hbr />
-            <hbr />
-          </Show>
-        </Show>
-        <Show when={hasImports.value}>
-          <UseStatements />
-          <Show when={hasChildren.value}>
-            <hbr />
-            <hbr />
-          </Show>
-        </Show>
-        {resolvedChildren}
+        <SourceFileBody scope={scope} doc={props.doc}>
+          {props.children}
+        </SourceFileBody>
       </Scope>
     </CoreSourceFile>
   );

@@ -53,8 +53,9 @@ export interface FunctionSymbolFactoryOptions
   extends FunctionSymbolOptions, RustVisibilityProps {}
 
 /**
- * Create a struct {@link NamedTypeSymbol} in the enclosing crate or module's
- * `types` space.
+ * Create a struct {@link NamedTypeSymbol} in the enclosing crate, module, or
+ * lexical scope. Unit and tuple structs (`hasValueConstructor: true`) are
+ * registered in both `types` and `values` namespaces, matching Rust semantics.
  */
 export function createStructSymbol(
   originalName: string | Namekey,
@@ -63,10 +64,13 @@ export function createStructSymbol(
   const scope = useTypeValueScope("struct");
   const { pub, ...symbolOptions } = options;
   const binder = symbolOptions.binder ?? scope.binder ?? useBinder();
+  const targetSpaces = symbolOptions.hasValueConstructor
+    ? [scope.types, scope.values]
+    : scope.types;
   const sym = createSymbol(
     NamedTypeSymbol,
     originalName,
-    scope.types,
+    targetSpaces,
     "struct",
     {
       ...withNamePolicy(symbolOptions, "struct"),

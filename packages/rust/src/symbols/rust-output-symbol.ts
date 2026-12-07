@@ -224,6 +224,18 @@ export class RustOutputSymbol extends OutputSymbol {
     return this.symbolKind === "field";
   }
 
+  /**
+   * Resolve a member by name, following `aliasTarget` so name-based
+   * `memberRefkey(reexportRef, "Variant")` works seamlessly on `pub use`
+   * re-export aliases.
+   */
+  override resolveMemberByName(name: string): OutputSymbol | undefined {
+    if (this.aliasTarget) {
+      return this.aliasTarget.resolveMemberByName(name);
+    }
+    return super.resolveMemberByName(name);
+  }
+
   copy(): RustOutputSymbol {
     const options = this.getCopyOptions();
     const copy = createSymbol(RustOutputSymbol, this.name, undefined, {

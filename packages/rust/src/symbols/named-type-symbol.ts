@@ -22,7 +22,14 @@ export type NamedTypeKind = "struct" | "enum" | "trait" | "type-alias";
 /**
  * Options for constructing a {@link NamedTypeSymbol}.
  */
-export interface NamedTypeSymbolOptions extends RustOutputSymbolOptions {}
+export interface NamedTypeSymbolOptions extends RustOutputSymbolOptions {
+  /**
+   * Whether this type also introduces a value constructor in Rust's `values`
+   * namespace (true for unit structs `struct Foo;` and tuple structs
+   * `struct Foo(T);`).
+   */
+  hasValueConstructor?: boolean;
+}
 
 /**
  * Symbol representing a named Rust type declaration (`struct`, `enum`, `trait`,
@@ -40,6 +47,8 @@ export class NamedTypeSymbol extends RustOutputSymbol {
   ];
 
   #typeKind: NamedTypeKind;
+  #hasValueConstructor: boolean;
+
   /**
    * Kind of named type (`struct`, `enum`, `trait`, or `type-alias`).
    *
@@ -60,6 +69,27 @@ export class NamedTypeSymbol extends RustOutputSymbol {
     trigger(this, TriggerOpTypes.SET, "typeKind", value, old);
   }
 
+  /**
+   * Whether this type also introduces a value constructor in Rust's `values`
+   * namespace (unit and tuple structs).
+   *
+   * @reactive
+   */
+  get hasValueConstructor(): boolean {
+    track(this, TrackOpTypes.GET, "hasValueConstructor");
+    return this.#hasValueConstructor;
+  }
+
+  set hasValueConstructor(value: boolean) {
+    const old = this.#hasValueConstructor;
+    if (old === value) {
+      return;
+    }
+
+    this.#hasValueConstructor = value;
+    trigger(this, TriggerOpTypes.SET, "hasValueConstructor", value, old);
+  }
+
   constructor(
     name: string | Namekey,
     spaces: OutputSpace[] | OutputSpace | undefined,
@@ -68,6 +98,7 @@ export class NamedTypeSymbol extends RustOutputSymbol {
   ) {
     super(name, spaces, options);
     this.#typeKind = typeKind;
+    this.#hasValueConstructor = options.hasValueConstructor ?? false;
   }
 
   /**
@@ -109,6 +140,7 @@ export class NamedTypeSymbol extends RustOutputSymbol {
         isUnsafe: this.isUnsafe,
         isConst: this.isConst,
         isLocalImport: this.isLocalImport,
+        hasValueConstructor: this.#hasValueConstructor,
       },
     );
     this.initializeCopy(copy);
@@ -118,6 +150,13 @@ export class NamedTypeSymbol extends RustOutputSymbol {
       () => this.typeKind,
       (newValue) => {
         copy.typeKind = newValue;
+      },
+    );
+
+    watch(
+      () => this.hasValueConstructor,
+      (newValue) => {
+        copy.hasValueConstructor = newValue;
       },
     );
 

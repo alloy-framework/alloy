@@ -16,6 +16,31 @@ function isUseImportedSymbol(symbol: RustOutputSymbol): boolean {
   );
 }
 
+function hasConflictInOtherSpaces(
+  symbol: OutputSymbol,
+  currentCohort: readonly OutputSymbol[],
+): boolean {
+  if (symbol.spaces.length <= 1) {
+    return false;
+  }
+
+  const cohortSet = new Set(currentCohort);
+  for (const space of symbol.spaces) {
+    for (const other of space) {
+      if (
+        other !== symbol &&
+        !other.ignoreNameConflict &&
+        other.canonicalName === symbol.canonicalName &&
+        !cohortSet.has(other)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 /**
  * Name conflict resolver for Rust scopes.
  *
@@ -30,7 +55,9 @@ function isUseImportedSymbol(symbol: RustOutputSymbol): boolean {
  * 4. When only `use`-imported symbols collide with each other, the first keeps
  *    the plain name and subsequent imports receive alias suffixes.
  * 5. When a collision is resolved (e.g., a conflicting symbol is deleted), the
- *    surviving symbol's `deconflictedName` is cleared so it reclaims its plain name.
+ *    surviving symbol's `deconflictedName` is cleared so it reclaims its plain
+ *    name (unless it still conflicts in another namespace, such as a unit/tuple
+ *    struct occupying both `types` and `values`).
  */
 export function rustNameConflictResolver(
   name: string,
@@ -63,7 +90,9 @@ export function rustNameConflictResolver(
   const prioritizedLocals = [...moduleSymbols, ...localSymbols];
 
   if (prioritizedLocals.length >= 1) {
-    prioritizedLocals[0].deconflictedName = undefined;
+    if (!hasConflictInOtherSpaces(prioritizedLocals[0], symbols)) {
+      prioritizedLocals[0].deconflictedName = undefined;
+    }
     for (const symbol of prioritizedLocals.slice(1)) {
       symbol.deconflictedName = `${baseName}_${nameCount++}`;
     }
@@ -74,7 +103,9 @@ export function rustNameConflictResolver(
   }
 
   if (importedSymbols.length >= 1) {
-    importedSymbols[0].deconflictedName = undefined;
+    if (!hasConflictInOtherSpaces(importedSymbols[0], symbols)) {
+      importedSymbols[0].deconflictedName = undefined;
+    }
     for (const symbol of importedSymbols.slice(1)) {
       symbol.deconflictedName = `${baseName}_${nameCount++}`;
     }

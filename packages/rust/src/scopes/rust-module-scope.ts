@@ -15,7 +15,8 @@ import {
 
 import type { RustVisibilityProps } from "../components/visibility.jsx";
 import { RUST_USE_IMPORT_METADATA } from "../name-conflict-resolver.js";
-import { escapeRustIdentifier } from "../name-policy.js";
+import { escapeRustIdentifier, isNonRawRustKeyword } from "../name-policy.js";
+import { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
 import {
   RustOutputSymbol,
   type RustSymbolKind,
@@ -32,6 +33,13 @@ export interface RustChildModuleDeclaration extends RustVisibilityProps {
    * Raw module name (without `.rs` extension). Escaped when rendered in `mod`.
    */
   name: string;
+
+  /**
+   * Optional `#[path = "..."]` target required when `name` is a non-raw Rust
+   * keyword (`self`, `Self`, `super`, `crate`) whose identifier is suffixed
+   * (e.g., `#[path = "self.rs"] mod self_;`).
+   */
+  pathAttribute?: string;
 
   /**
    * Optional attributes (e.g., `#[cfg(test)]`) rendered above the `mod` item.
@@ -63,12 +71,15 @@ export interface RustImportedSymbol {
 
 interface UseImportEntry {
   record: RustImportedSymbol;
-  path: string;
-  refCount: number;
+  path: string | undefined;
+  autoRefCount: number;
+  explicitRefCount: number;
+  explicitAlias: string | undefined;
   stopWatch: () => void;
 }
 
 interface ChildModuleRegistration {
+  kind: "file" | "directory";
   pub?: RustVisibilityProps["pub"];
   attributes?: Children[];
   refkeys: Refkey[];
@@ -119,11 +130,34 @@ const TYPE_NAMESPACE_KINDS = new Set<RustSymbolKind>([
   "module",
 ]);
 
-function isTypeNamespaceSymbol(symbol: RustOutputSymbol): boolean {
-  if (TYPE_NAMESPACE_KINDS.has(symbol.symbolKind)) {
-    return true;
+/**
+ * Determine which declaration space(s) (`types`, `values`, or both for unit
+ * and tuple structs) a Rust symbol occupies inside a {@link RustModuleScope}.
+ *
+ * @internal
+ */
+export function getModuleSpacesForSymbol(
+  moduleScope: RustModuleScope,
+  symbol: RustOutputSymbol,
+): OutputSpace[] {
+  const dealiasSym = symbol.dealias();
+  const hasValueCtor =
+    (dealiasSym instanceof NamedTypeSymbol && dealiasSym.hasValueConstructor) ||
+    (symbol.spaces.some((s) => s.key === "types") &&
+      symbol.spaces.some((s) => s.key === "values"));
+
+  if (hasValueCtor) {
+    return [moduleScope.types, moduleScope.values];
   }
-  return symbol.spaces.some((space) => space.key === "types");
+
+  if (
+    TYPE_NAMESPACE_KINDS.has(symbol.symbolKind) ||
+    symbol.spaces.some((space) => space.key === "types")
+  ) {
+    return [moduleScope.types];
+  }
+
+  return [moduleScope.values];
 }
 
 /**
@@ -238,28 +272,121 @@ export class RustModuleScope extends RustScopeBase {
   }
 
   /**
-   * Register a `use` import for `targetSymbol` from `path` in this module scope.
+   * Register an automatic `use` import for `targetSymbol` from `path` in this
+   * module scope.
    *
-   * Creates a local alias symbol in the matching declaration space (`types` or
-   * `values`) so name conflict resolution can automatically alias collisions
-   * (`use path::Sym as Sym_2;`). Subsequent calls for the same target symbol
-   * reuse the existing local symbol and increment its reference count.
+   * Creates a local alias symbol in the matching declaration space(s) (`types`,
+   * `values`, or both for unit/tuple structs) so name conflict resolution can
+   * automatically alias collisions (`use path::Sym as Sym_2;`). If an explicit
+   * `<UseStatement refkey={...} />` already imports `targetSymbol`, reuses
+   * that binding without adding a duplicate entry to {@link imports}.
    */
   addUse(path: string, targetSymbol: RustOutputSymbol): RustOutputSymbol {
     const existing = this.#importEntries.get(targetSymbol);
     if (existing) {
-      existing.refCount++;
+      existing.autoRefCount++;
+      existing.path ??= path;
+      if (existing.explicitRefCount === 0) {
+        this.#addImportRecord(existing.path, existing.record);
+      }
       return existing.record.local;
     }
 
-    const targetSpace = isTypeNamespaceSymbol(targetSymbol)
-      ? this.types
-      : this.values;
+    const entry = this.#createImportEntry(targetSymbol, path, undefined);
+    entry.autoRefCount = 1;
+    this.#addImportRecord(path, entry.record);
+    return entry.record.local;
+  }
 
+  /**
+   * Decrement the automatic reference count for a `use` import previously
+   * registered via {@link RustModuleScope.addUse | addUse}. When no automatic
+   * or explicit references remain, deletes the local alias symbol so surviving
+   * symbols can reclaim their unaliased names.
+   */
+  removeUse(targetSymbol: RustOutputSymbol): void {
+    const entry = this.#importEntries.get(targetSymbol);
+    if (!entry) {
+      return;
+    }
+
+    if (entry.autoRefCount > 0) {
+      entry.autoRefCount--;
+    }
+
+    if (entry.autoRefCount === 0 && entry.explicitRefCount === 0) {
+      this.#teardownImportEntry(targetSymbol, entry);
+    }
+  }
+
+  /**
+   * Register an explicit (manual) `<UseStatement refkey={...} />` binding in
+   * this module scope so subsequent `ref()` calls reuse it instead of emitting
+   * a duplicate automatic `use` statement in `<UseStatements />`.
+   *
+   * @internal
+   */
+  addExplicitUse(
+    targetSymbol: RustOutputSymbol,
+    alias?: string,
+  ): RustOutputSymbol {
+    const existing = this.#importEntries.get(targetSymbol);
+    if (existing) {
+      existing.explicitRefCount++;
+      if (alias !== undefined) {
+        existing.explicitAlias = alias;
+        existing.record.local.name = alias;
+      }
+      if (existing.path !== undefined) {
+        this.#removeImportRecord(existing.path, existing.record);
+      }
+      return existing.record.local;
+    }
+
+    const entry = this.#createImportEntry(targetSymbol, undefined, alias);
+    entry.explicitRefCount = 1;
+    return entry.record.local;
+  }
+
+  /**
+   * Release an explicit `<UseStatement refkey={...} />` binding registered via
+   * {@link RustModuleScope.addExplicitUse}. If automatic `ref()` consumers are
+   * still active, restores the import in `<UseStatements />`; otherwise tears
+   * it down completely.
+   *
+   * @internal
+   */
+  removeExplicitUse(targetSymbol: RustOutputSymbol): void {
+    const entry = this.#importEntries.get(targetSymbol);
+    if (!entry) {
+      return;
+    }
+
+    if (entry.explicitRefCount > 0) {
+      entry.explicitRefCount--;
+    }
+
+    if (entry.explicitRefCount === 0 && entry.autoRefCount === 0) {
+      this.#teardownImportEntry(targetSymbol, entry);
+    } else if (entry.explicitRefCount === 0 && entry.autoRefCount > 0) {
+      entry.explicitAlias = undefined;
+      entry.record.local.name = targetSymbol.name;
+      if (entry.path !== undefined) {
+        this.#addImportRecord(entry.path, entry.record);
+      }
+    }
+  }
+
+  #createImportEntry(
+    targetSymbol: RustOutputSymbol,
+    path: string | undefined,
+    alias: string | undefined,
+  ): UseImportEntry {
+    const targetSpaces = getModuleSpacesForSymbol(this, targetSymbol);
     const localSymbol = createSymbol(
       RustOutputSymbol,
-      targetSymbol.name,
-      targetSpace,
+      alias ?? targetSymbol.name,
+      targetSpaces,
       {
         binder: this.binder,
         aliasTarget: targetSymbol,
@@ -270,63 +397,63 @@ export class RustModuleScope extends RustScopeBase {
       },
     );
 
-    const stopWatch = watch(
+    const record: RustImportedSymbol = {
+      local: localSymbol,
+      target: targetSymbol,
+    };
+
+    const entry: UseImportEntry = {
+      record,
+      path,
+      autoRefCount: 0,
+      explicitRefCount: 0,
+      explicitAlias: alias,
+      stopWatch: () => {},
+    };
+
+    entry.stopWatch = watch(
       () => targetSymbol.name,
       (newName) => {
-        localSymbol.name = newName;
+        if (entry.explicitAlias === undefined) {
+          localSymbol.name = newName;
+        }
       },
     );
 
+    this.#importedSymbols.set(targetSymbol, localSymbol);
+    this.#importEntries.set(targetSymbol, entry);
+    return entry;
+  }
+
+  #addImportRecord(path: string, record: RustImportedSymbol): void {
     let symbolsForPath = this.#imports.get(path);
     if (!symbolsForPath) {
       symbolsForPath = shallowReactive(new Set<RustImportedSymbol>());
       this.#imports.set(path, symbolsForPath);
     }
-
-    const record: RustImportedSymbol = {
-      local: localSymbol,
-      target: targetSymbol,
-    };
     symbolsForPath.add(record);
-    this.#importedSymbols.set(targetSymbol, localSymbol);
-    this.#importEntries.set(targetSymbol, {
-      record,
-      path,
-      refCount: 1,
-      stopWatch,
-    });
-
-    return localSymbol;
   }
 
-  /**
-   * Decrement the reference count for a `use` import previously registered via
-   * {@link RustModuleScope.addUse | addUse}. When the last live reference is
-   * cleaned up, the local alias symbol is deleted so surviving symbols can
-   * reclaim their unaliased names.
-   */
-  removeUse(targetSymbol: RustOutputSymbol): void {
-    const entry = this.#importEntries.get(targetSymbol);
-    if (!entry) {
-      return;
+  #removeImportRecord(path: string, record: RustImportedSymbol): void {
+    const symbolsForPath = this.#imports.get(path);
+    if (symbolsForPath) {
+      symbolsForPath.delete(record);
+      if (symbolsForPath.size === 0) {
+        this.#imports.delete(path);
+      }
     }
+  }
 
-    if (entry.refCount > 1) {
-      entry.refCount--;
-      return;
-    }
-
+  #teardownImportEntry(
+    targetSymbol: RustOutputSymbol,
+    entry: UseImportEntry,
+  ): void {
     entry.stopWatch();
     entry.record.local.delete();
     this.#importedSymbols.delete(targetSymbol);
     this.#importEntries.delete(targetSymbol);
-
-    const symbolsForPath = this.#imports.get(entry.path);
-    if (symbolsForPath) {
-      symbolsForPath.delete(entry.record);
-      if (symbolsForPath.size === 0) {
-        this.#imports.delete(entry.path);
-      }
+    if (entry.path !== undefined) {
+      this.#removeImportRecord(entry.path, entry.record);
     }
   }
 
@@ -404,6 +531,7 @@ export class RustModuleScope extends RustScopeBase {
     rawName: string,
     options: {
       scopeName: string;
+      kind?: "file" | "directory";
       pub?: RustVisibilityProps["pub"];
       attributes?: Children[];
       refkey?: Refkey | Refkey[];
@@ -417,6 +545,7 @@ export class RustModuleScope extends RustScopeBase {
           : [options.refkey];
 
     const registration: ChildModuleRegistration = {
+      kind: options.kind ?? "file",
       pub: options.pub,
       attributes: options.attributes,
       refkeys,
@@ -519,10 +648,17 @@ export class RustModuleScope extends RustScopeBase {
 
   #syncChildModuleState(state: ChildModuleState): void {
     let effectivePub: RustVisibilityProps["pub"] = undefined;
+    let hasFile = false;
+    let hasDir = false;
     const allAttributes: Children[] = [];
     const allRefkeys: Refkey[] = [];
 
     for (const reg of state.registrations) {
+      if (reg.kind === "file") {
+        hasFile = true;
+      } else {
+        hasDir = true;
+      }
       if (effectivePub === undefined && reg.pub !== undefined) {
         effectivePub = reg.pub;
       }
@@ -536,6 +672,15 @@ export class RustModuleScope extends RustScopeBase {
       }
     }
 
+    let pathAttribute: string | undefined;
+    if (isNonRawRustKeyword(state.rawName)) {
+      if (hasFile) {
+        pathAttribute = `${state.rawName}.rs`;
+      } else if (hasDir) {
+        pathAttribute = `${state.rawName}/mod.rs`;
+      }
+    }
+
     const refkeysChanged =
       state.symbol.refkeys.length !== allRefkeys.length ||
       state.symbol.refkeys.some((rk, i) => rk !== allRefkeys[i]);
@@ -545,6 +690,7 @@ export class RustModuleScope extends RustScopeBase {
     }
     this.#childModules.set(state.rawName, {
       name: state.rawName,
+      pathAttribute,
       pub: effectivePub,
       attributes: allAttributes.length > 0 ? allAttributes : undefined,
     });

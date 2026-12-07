@@ -2,6 +2,7 @@ import {
   createNamedContext,
   useContext,
   type ComponentContext,
+  type SourceDirectoryContext,
 } from "@alloy-js/core";
 
 import type { RustCrateScope } from "../scopes/rust-crate-scope.js";
@@ -39,6 +40,13 @@ export interface CrateContextValue {
    * Optional subdirectory holding crate source files (e.g., `"src"`).
    */
   srcDir?: string;
+
+  /**
+   * The crate root's {@link SourceDirectoryContext}, allowing manifest files
+   * like {@link CargoTomlFile} to anchor at the crate root even when rendered
+   * inside `srcDir`.
+   */
+  rootDirectory?: SourceDirectoryContext;
 }
 
 /**

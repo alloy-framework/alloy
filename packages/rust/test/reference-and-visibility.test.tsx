@@ -16,6 +16,7 @@ import {
   createCrateScope,
   createEnumSymbol,
   createFieldSymbol,
+  createFunctionScope,
   createGenericScope,
   createImplScope,
   createMethodSymbol,
@@ -32,6 +33,7 @@ import {
   ModuleDirectory,
   Name,
   NamedTypeSymbol,
+  rustNameConflictResolver,
   RustOutputSymbol,
   SourceFile,
   UseStatement,
@@ -1287,6 +1289,359 @@ it("enforces member visibility for crate-root symbols and trait method visibilit
       use crate::traits::Runner;
 
       fn go() { Runner::run(); }
+    `,
+  });
+});
+
+it("enforces visibility and member restrictions in refkey-driven UseStatement and supports variant imports", () => {
+  // Rejects private item
+  const privRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+          <SourceFile path="secret.rs" pub>
+            <Declaration name="Hidden" nameKind="struct" refkey={privRef}>
+              struct <Name />;
+            </Declaration>
+          </SourceFile>
+          <SourceFile path="lib.rs">
+            <UseStatement pub refkey={privRef} />
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ).toRenderTo({});
+  }).toThrow(/private or restricted/i);
+
+  // Rejects public item inside private ancestor module
+  const behindPrivModRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+          <ModuleDirectory path="a" pub>
+            <SourceFile path="hidden.rs">
+              <Declaration
+                name="Item"
+                nameKind="struct"
+                pub
+                refkey={behindPrivModRef}
+              >
+                struct <Name />;
+              </Declaration>
+            </SourceFile>
+          </ModuleDirectory>
+          <SourceFile path="b.rs">
+            <UseStatement pub refkey={behindPrivModRef} />
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ).toRenderTo({});
+  }).toThrow(/private or restricted module/i);
+
+  // Supports importing & re-exporting an enum variant via memberRefkey
+  const colorRef = refkey();
+  const redRef = refkey();
+  const reexportedRedRef = refkey();
+
+  function ColorFile() {
+    const colorSym = createEnumSymbol("Color", {
+      pub: true,
+      refkeys: colorRef,
+    });
+    return (
+      <Declaration symbol={colorSym}>
+        enum <Name /> {"{"}
+        <MemberScope ownerSymbol={colorSym}>
+          {" "}
+          <MemberDeclaration name="Red" nameKind="enum-variant" refkey={redRef}>
+            <MemberName />,
+          </MemberDeclaration>{" "}
+        </MemberScope>
+        {"}"}
+      </Declaration>
+    );
+  }
+
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <ColorFile />
+        </SourceFile>
+        <SourceFile path="api.rs" pub>
+          <UseStatement
+            pub
+            refkey={memberRefkey(colorRef, redRef)}
+            reexportRefkey={reexportedRedRef}
+          />
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          const C: () = {"{"} let _ = {reexportedRedRef}; {"}"};
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub enum Color { Red, }
+    `,
+    "api.rs": d`
+      pub use crate::models::Color::Red;
+    `,
+    "lib.rs": d`
+      pub mod api;
+      pub mod models;
+
+      use crate::api::Red;
+
+      const C: () = { let _ = Red; };
+    `,
+  });
+
+  // Rejects importing inherent methods with `use`
+  const userRef = refkey();
+  const newRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+          <SourceFile path="models.rs" pub>
+            {() => {
+              const userSym = createStructSymbol("User", {
+                pub: true,
+                refkeys: userRef,
+              });
+              const implScope = createImplScope(userSym);
+              return (
+                <>
+                  <Declaration symbol={userSym}>
+                    struct <Name />;
+                  </Declaration>
+                  <MemberScope value={implScope}>
+                    {() => {
+                      createMethodSymbol("new", { pub: true, refkeys: newRef });
+                      return null;
+                    }}
+                  </MemberScope>
+                </>
+              );
+            }}
+          </SourceFile>
+          <SourceFile path="lib.rs">
+            <UseStatement refkey={memberRefkey(userRef, newRef)} />
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ).toRenderTo({});
+  }).toThrow(/cannot import rust member 'new' of kind 'method'/i);
+});
+
+it("reactively aliases conflicting pub use, deduplicates private UseStatement, and supports name-based memberRefkey on re-exports", () => {
+  // 1. Conflicting pub use reactively renders `as Config_2`
+  const otherCfgRef = refkey();
+  expect(
+    <Output nameConflictResolver={rustNameConflictResolver}>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="other.rs" pub>
+          <Declaration name="Config" nameKind="struct" pub refkey={otherCfgRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <Declaration name="Config" nameKind="struct" pub>
+            struct <Name />;
+          </Declaration>
+          <hbr />
+          <UseStatement pub refkey={otherCfgRef} />
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "other.rs": d`
+      pub struct Config;
+    `,
+    "lib.rs": d`
+      pub mod other;
+
+      pub struct Config;
+      pub use crate::other::Config as Config_2;
+    `,
+  });
+
+  // 2. Private `<UseStatement refkey={userRef} />` deduplicates with `{userRef}` (no duplicate in UseStatements)
+  const userRef = refkey();
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <Declaration name="User" nameKind="struct" pub refkey={userRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <UseStatement refkey={userRef} />
+          <hbr />
+          type Alias = {userRef};
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub struct User;
+    `,
+    "lib.rs": d`
+      pub mod models;
+
+      use crate::models::User;
+      type Alias = User;
+    `,
+  });
+
+  // 3. Name-based `memberRefkey(reexportRef, "Red")` and `memberRefkey(reexportUserRef, "new")`
+  const colorRef = refkey();
+  const reexportColorRef = refkey();
+  const widgetRef = refkey();
+  const reexportWidgetRef = refkey();
+
+  function TypesFile() {
+    const colorSym = createEnumSymbol("Color", {
+      pub: true,
+      refkeys: colorRef,
+    });
+    const widgetSym = createStructSymbol("Widget", {
+      pub: true,
+      refkeys: widgetRef,
+    });
+    const implScope = createImplScope(widgetSym);
+
+    return (
+      <>
+        <Declaration symbol={colorSym}>
+          enum <Name /> {"{"}
+          <MemberScope ownerSymbol={colorSym}>
+            {" "}
+            <MemberDeclaration name="Red" nameKind="enum-variant">
+              <MemberName />,
+            </MemberDeclaration>{" "}
+          </MemberScope>
+          {"}"}
+        </Declaration>
+        <hbr />
+        <Declaration symbol={widgetSym}>
+          struct <Name />;
+        </Declaration>
+        <MemberScope value={implScope}>
+          {() => {
+            createMethodSymbol("new", { pub: true });
+            return null;
+          }}
+        </MemberScope>
+      </>
+    );
+  }
+
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <ModuleDirectory path="api" pub>
+          <SourceFile path="internal.rs">
+            <TypesFile />
+          </SourceFile>
+          <SourceFile path="mod.rs">
+            <UseStatement
+              pub
+              refkey={colorRef}
+              alias="AppColor"
+              reexportRefkey={reexportColorRef}
+            />
+            <hbr />
+            <UseStatement
+              pub
+              refkey={widgetRef}
+              alias="AppWidget"
+              reexportRefkey={reexportWidgetRef}
+            />
+          </SourceFile>
+        </ModuleDirectory>
+        <SourceFile path="lib.rs">
+          fn demo() {"{"}
+          <hbr />
+          {"    "}let _ = {memberRefkey(reexportColorRef, "Red")};
+          <hbr />
+          {"    "}let _ = {memberRefkey(reexportWidgetRef, "new")}();
+          <hbr />
+          {"}"}
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "api/internal.rs": d`
+      pub enum Color { Red, }
+      pub struct Widget;
+    `,
+    "api/mod.rs": d`
+      mod internal;
+
+      pub use crate::api::internal::Color as AppColor;
+      pub use crate::api::internal::Widget as AppWidget;
+    `,
+    "lib.rs": d`
+      pub mod api;
+
+      use crate::api::{AppColor, AppWidget};
+
+      fn demo() {
+          let _ = AppColor::Red;
+          let _ = AppWidget::new();
+      }
+    `,
+  });
+});
+
+it("emits qualified path when an imported symbol is shadowed by an intervening generic or lexical binding", () => {
+  const modelsTRef = refkey();
+  const genericTRef = refkey();
+
+  function GenericFn() {
+    const fnScope = createFunctionScope("convert");
+    return (
+      <Scope value={fnScope}>
+        {() => {
+          const tParam = createTypeParameterSymbol("T", {
+            refkeys: genericTRef,
+          });
+          return (
+            <>
+              fn convert&lt;{tParam.name}&gt;(_x: {genericTRef}) -&gt;{" "}
+              {modelsTRef} {"{}"}
+            </>
+          );
+        }}
+      </Scope>
+    );
+  }
+
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <Declaration name="T" nameKind="struct" pub refkey={modelsTRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <GenericFn />
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub struct T;
+    `,
+    "lib.rs": d`
+      pub mod models;
+
+      fn convert<T>(_x: T) -> crate::models::T {}
     `,
   });
 });

@@ -21,7 +21,10 @@ import {
 } from "../context/crate-context.jsx";
 import { escapeRustIdentifier } from "../name-policy.js";
 import { useRustScope } from "../scopes/contexts.js";
-import { RustCrateScope } from "../scopes/rust-crate-scope.js";
+import {
+  RustCrateScope,
+  type CrateDependency,
+} from "../scopes/rust-crate-scope.js";
 import { RustGenericScope } from "../scopes/rust-generic-scope.js";
 import { RustLexicalScope } from "../scopes/rust-lexical-scope.js";
 import { RustModuleScope } from "../scopes/rust-module-scope.js";
@@ -95,6 +98,83 @@ export function toRustCrateIdent(crateName: string): string {
   return escapeRustIdentifier(crateName.replace(/-/g, "_"));
 }
 
+function collectSymbolFeatures(
+  symbol: RustOutputSymbol | undefined,
+): readonly string[] {
+  const features = symbol?.metadata?.features;
+  return Array.isArray(features)
+    ? features.filter((f): f is string => typeof f === "string")
+    : [];
+}
+
+/**
+ * Register crate-level requirements (`extern crate <ident>;` when
+ * `targetCrate.needsExternCrate` is set, and Cargo dependency + package rename
+ * + merged crate/symbol/extra features when `targetCrate` is non-builtin) onto
+ * `sourceCrate`, attaching reactive `onCleanup` callbacks to release them on
+ * unmount or re-evaluation.
+ *
+ * @internal
+ */
+export function registerExternalCrateRequirements(
+  sourceCrate: RustScopeBase | undefined,
+  targetCrate: RustScopeBase | undefined,
+  symbol?: RustOutputSymbol,
+  extraFeatures: readonly string[] = [],
+): void {
+  if (
+    !(sourceCrate instanceof RustCrateScope) ||
+    !(targetCrate instanceof RustCrateScope) ||
+    targetCrate === sourceCrate
+  ) {
+    return;
+  }
+
+  if (targetCrate.needsExternCrate) {
+    const targetCrateIdent = toRustCrateIdent(targetCrate.name);
+    untrack(() => sourceCrate.addExternCrate(targetCrateIdent));
+    onCleanup(() => sourceCrate.removeExternCrate(targetCrateIdent));
+  }
+
+  if (targetCrate.builtin || sourceCrate.binaryForCrate === targetCrate) {
+    return;
+  }
+
+  const depOwner = sourceCrate.binaryForCrate ?? sourceCrate;
+  const crateFeatures = targetCrate.features ?? [];
+  const mergedFeatures = new Set<string>([
+    ...crateFeatures,
+    ...collectSymbolFeatures(symbol),
+    ...extraFeatures,
+  ]);
+
+  const rawName = targetCrate.name;
+  const pkgName = targetCrate.package;
+  const isRenamedPackage =
+    pkgName !== undefined &&
+    toRustCrateIdent(pkgName) !== toRustCrateIdent(rawName);
+  const depKey = isRenamedPackage ? rawName : (pkgName ?? rawName);
+
+  const version = targetCrate.version ?? "*";
+  const depSpec: CrateDependency =
+    mergedFeatures.size > 0 || isRenamedPackage
+      ? {
+          version,
+          ...(isRenamedPackage ? { package: pkgName } : {}),
+          ...(mergedFeatures.size > 0
+            ? {
+                features: [...mergedFeatures].sort((a, b) =>
+                  a.localeCompare(b),
+                ),
+              }
+            : {}),
+        }
+      : version;
+
+  untrack(() => depOwner.addDependency(depKey, depSpec));
+  onCleanup(() => depOwner.removeDependency(depKey, depSpec));
+}
+
 interface SymbolImportRegistration {
   localSymbol: RustOutputSymbol | undefined;
   qualifiedPrefix: string | undefined;
@@ -110,6 +190,12 @@ interface RegisterSymbolImportOptions {
    * import (aliased if needed on module-level collisions).
    */
   importOnly?: boolean;
+
+  /**
+   * Additional Cargo features (e.g. from referenced member items) to merge
+   * into the target crate's dependency specification.
+   */
+  extraFeatures?: readonly string[];
 }
 
 function registerSymbolImport(
@@ -120,6 +206,7 @@ function registerSymbolImport(
   options: RegisterSymbolImportOptions = {},
 ): SymbolImportRegistration {
   const importOnly = Boolean(options.importOnly);
+  const extraFeatures = options.extraFeatures ?? [];
   const declarationName = untrack(() => lexicalDeclaration.name);
   const sourceCrate = currentModuleScope.enclosingCrate;
   const declarationScope = lexicalDeclaration.scope as
@@ -218,21 +305,18 @@ function registerSymbolImport(
       );
     }
 
+    const targetCrateIdent = toRustCrateIdent(targetCrate.name);
     const externalCratePath = buildModulePath(
-      toRustCrateIdent(targetCrate.name),
+      targetCrateIdent,
       resolvedTargetModule,
     );
 
-    if (
-      sourceCrate instanceof RustCrateScope &&
-      !targetCrate.builtin &&
-      sourceCrate.binaryForCrate !== targetCrate
-    ) {
-      const depOwner = sourceCrate.binaryForCrate ?? sourceCrate;
-      const depSpec = targetCrate.version ?? "*";
-      untrack(() => depOwner.addDependency(targetCrate.name, depSpec));
-      onCleanup(() => depOwner.removeDependency(targetCrate.name, depSpec));
-    }
+    registerExternalCrateRequirements(
+      sourceCrate,
+      targetCrate,
+      lexicalDeclaration,
+      extraFeatures,
+    );
 
     if (
       !importOnly &&
@@ -357,6 +441,48 @@ export function useImportRustSymbol(
       currentModuleScope,
       crateContext,
       { importOnly: true },
+    );
+  });
+}
+
+/**
+ * Reactively register external crate requirements (crate dependency, package
+ * rename, `extern crate`, crate-level features, owner features, and member
+ * features) for an external crate member symbol (inherent method, field, or
+ * trait method), independent of whether a `use` import is needed.
+ *
+ * @internal
+ */
+export function useRegisterExternalMemberDependency(
+  getMember: () => RustOutputSymbol | undefined,
+): void {
+  const currentScope = useRustScope();
+  const currentModuleScope = currentScope.enclosingModule;
+  if (!(currentModuleScope instanceof RustModuleScope)) {
+    throw new Error(
+      `Expected an enclosing Rust module scope, but got ${currentScope.constructor.name}.`,
+    );
+  }
+
+  effect(() => {
+    const member = getMember();
+    if (!member) {
+      return;
+    }
+
+    const owner = member.ownerSymbol?.dealias();
+    if (!(owner instanceof RustOutputSymbol)) {
+      return;
+    }
+
+    const ownerScope = owner.scope as RustScopeBase | undefined;
+    const memberCrate = ownerScope?.enclosingCrate;
+
+    registerExternalCrateRequirements(
+      currentModuleScope.enclosingCrate,
+      memberCrate,
+      owner,
+      collectSymbolFeatures(member),
     );
   });
 }
@@ -509,13 +635,50 @@ export function ref(
 
     validateSymbolReachable(pathDown, symbol);
 
+    const declCrate = (lexicalDeclaration.scope as RustScopeBase | undefined)
+      ?.enclosingCrate;
+    const sameCrateMemberFeatures: string[] = [];
+    const externalMemberFeaturesByCrate = new Map<RustCrateScope, string[]>();
+
+    for (const member of memberPath) {
+      const memberFeatures = collectSymbolFeatures(member);
+      if (memberFeatures.length === 0) {
+        continue;
+      }
+      const ownerScope = (
+        member.ownerSymbol instanceof RustOutputSymbol
+          ? member.ownerSymbol.scope
+          : undefined
+      ) as RustScopeBase | undefined;
+      const memberCrate = ownerScope?.enclosingCrate;
+      if (memberCrate instanceof RustCrateScope) {
+        if (memberCrate === declCrate) {
+          sameCrateMemberFeatures.push(...memberFeatures);
+        } else {
+          const list = externalMemberFeaturesByCrate.get(memberCrate) ?? [];
+          list.push(...memberFeatures);
+          externalMemberFeaturesByCrate.set(memberCrate, list);
+        }
+      }
+    }
+
     const { localSymbol, qualifiedPrefix, useModuleImportLookup } =
       registerSymbolImport(
         lexicalDeclaration,
         currentScope,
         currentModuleScope,
         crateContext,
+        { extraFeatures: sameCrateMemberFeatures },
       );
+
+    for (const [memberCrate, features] of externalMemberFeaturesByCrate) {
+      registerExternalCrateRequirements(
+        currentModuleScope.enclosingCrate,
+        memberCrate,
+        undefined,
+        features,
+      );
+    }
 
     const emittedSymbol =
       memberPath.length > 0 ? symbol : (localSymbol ?? symbol);
@@ -736,15 +899,30 @@ export const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
         context.referencePath[context.referencePath.length - 1],
       );
     } else {
-      if (
-        !context.referencePath.some(
-          (scope) => scope.isMemberScope && scope.ownerSymbol === owner,
-        )
-      ) {
-        throw new Error(
-          `Cannot reference member '${member.name}' of '${owner.name}' outside its member scope without memberRefkey().`,
-        );
+      const inOwnerMemberScope = context.referencePath.some(
+        (scope) => scope.isMemberScope && scope.ownerSymbol === owner,
+      );
+      if (inOwnerMemberScope) {
+        return;
       }
+
+      // Associated items (associated functions, enum variants, associated
+      // constants/types) may be referenced directly as `Type::item` outside
+      // their member scope (e.g., `{std.collections.HashMap.new}` or
+      // `{std.option.Option.Some}`), subject to member visibility.
+      if (!member.isInstanceMemberSymbol) {
+        const memberOwner = resolveEffectiveOwner(owner);
+        validateMemberVisibility(
+          member,
+          memberOwner,
+          context.referencePath[context.referencePath.length - 1],
+        );
+        return;
+      }
+
+      throw new Error(
+        `Cannot reference member '${member.name}' of '${owner.name}' outside its member scope without memberRefkey().`,
+      );
     }
   };
 

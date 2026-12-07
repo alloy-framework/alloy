@@ -14,6 +14,9 @@
     "packages/docs/docs",
     "packages/docs/src",
     "packages/csharp/src/builtins",
+    "packages/rust/src/builtins/alloc",
+    "packages/rust/src/builtins/core",
+    "packages/rust/src/builtins/std",
     ".chronus/changes/",
     "CHANGELOG.md",
     "*.generated.*"

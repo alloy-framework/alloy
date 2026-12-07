@@ -1,62 +1,18 @@
-/**
- * Primitive types, functions, traits, and types automatically in scope across
- * all Rust editions in `std`.
- */
-const BASE_PRELUDE_ITEMS: readonly string[] = [
-  "AsMut",
-  "AsRef",
-  "Box",
-  "Clone",
-  "Copy",
-  "Default",
-  "DoubleEndedIterator",
-  "Drop",
-  "Eq",
-  "Err",
-  "ExactSizeIterator",
-  "Extend",
-  "Fn",
-  "FnMut",
-  "FnOnce",
-  "From",
-  "Into",
-  "IntoIterator",
-  "Iterator",
-  "None",
-  "Ok",
-  "Option",
-  "Ord",
-  "PartialEq",
-  "PartialOrd",
-  "Result",
-  "Send",
-  "Sized",
-  "Some",
-  "String",
-  "Sync",
-  "ToOwned",
-  "ToString",
-  "Unpin",
-  "Vec",
-  "bool",
-  "char",
-  "drop",
-  "f32",
-  "f64",
-  "i128",
-  "i16",
-  "i32",
-  "i64",
-  "i8",
-  "isize",
-  "str",
-  "u128",
-  "u16",
-  "u32",
-  "u64",
-  "u8",
-  "usize",
-];
+import {
+  PRELUDE_TYPES,
+  PRELUDE_TYPES_2015,
+  PRELUDE_TYPES_2018,
+  PRELUDE_TYPES_2021,
+  PRELUDE_TYPES_2024,
+} from "./prelude-data.js";
+
+export {
+  PRELUDE_TYPES,
+  PRELUDE_TYPES_2015,
+  PRELUDE_TYPES_2018,
+  PRELUDE_TYPES_2021,
+  PRELUDE_TYPES_2024,
+};
 
 /**
  * Items that are in the `std` prelude (via `alloc`) but are NOT in the `core`
@@ -70,52 +26,54 @@ const STD_ONLY_PRELUDE_ITEMS: ReadonlySet<string> = new Set([
   "Vec",
 ]);
 
-/** Items added to the Rust prelude in the 2021 edition. */
-const EDITION_2021_ADDITIONS: readonly string[] = [
-  "FromIterator",
-  "TryFrom",
-  "TryInto",
-];
-
-/** Items added to the Rust prelude in the 2024 edition. */
-const EDITION_2024_ADDITIONS: readonly string[] = [
-  "AsyncFn",
-  "AsyncFnMut",
-  "AsyncFnOnce",
-  "Future",
-  "IntoFuture",
-];
-
-/** Prelude types for the Rust 2015 edition. */
-export const PRELUDE_TYPES_2015: ReadonlySet<string> = new Set(
-  BASE_PRELUDE_ITEMS,
-);
-
-/** Prelude types for the Rust 2018 edition. */
-export const PRELUDE_TYPES_2018: ReadonlySet<string> = new Set(
-  BASE_PRELUDE_ITEMS,
-);
-
-/** Prelude types for the Rust 2021 edition. */
-export const PRELUDE_TYPES_2021: ReadonlySet<string> = new Set([
-  ...BASE_PRELUDE_ITEMS,
-  ...EDITION_2021_ADDITIONS,
-]);
-
-/** Prelude types for the Rust 2024 edition. */
-export const PRELUDE_TYPES_2024: ReadonlySet<string> = new Set([
-  ...BASE_PRELUDE_ITEMS,
-  ...EDITION_2021_ADDITIONS,
-  ...EDITION_2024_ADDITIONS,
+/**
+ * Macros exported from `core` (and re-exported by `std`) that are available
+ * without `use` statements in Rust preludes.
+ */
+const CORE_PRELUDE_MACROS: ReadonlySet<string> = new Set([
+  "assert",
+  "assert_eq",
+  "assert_ne",
+  "cfg",
+  "column",
+  "compile_error",
+  "concat",
+  "debug_assert",
+  "debug_assert_eq",
+  "debug_assert_ne",
+  "env",
+  "file",
+  "format_args",
+  "include",
+  "include_bytes",
+  "include_str",
+  "line",
+  "matches",
+  "module_path",
+  "option_env",
+  "panic",
+  "stringify",
+  "todo",
+  "unimplemented",
+  "unreachable",
+  "write",
+  "writeln",
 ]);
 
 /**
- * Union of all edition preludes (2015–2024) plus primitive types.
- *
- * References to external/builtin symbols in this set do not need `use`
- * statements when they are in scope for the active crate edition.
+ * Additional macros in the `std` prelude beyond `core` macros.
  */
-export const PRELUDE_TYPES: ReadonlySet<string> = PRELUDE_TYPES_2024;
+const STD_PRELUDE_MACROS: ReadonlySet<string> = new Set([
+  ...CORE_PRELUDE_MACROS,
+  "dbg",
+  "eprint",
+  "eprintln",
+  "format",
+  "print",
+  "println",
+  "thread_local",
+  "vec",
+]);
 
 const PRELUDE_BY_EDITION: Record<string, ReadonlySet<string>> = {
   "2015": PRELUDE_TYPES_2015,
@@ -195,10 +153,10 @@ export function getPreludeForEdition(edition?: string): ReadonlySet<string> {
  *
  * - `alloc` has no automatic prelude in Rust, so items from `alloc` return `false`.
  * - `core` excludes allocation-backed items (`Box`, `String`, `Vec`, `ToOwned`,
- *   `ToString`).
- * - Only root primitives, `prelude` re-exports, or exact single-segment
- *   canonical modules (e.g., `std::result::Result`, not `std::result::sub::Result`)
- *   match.
+ *   `ToString`) and `std`-only macros (`println`, `vec`, `format`, `dbg`, etc.).
+ * - Only root primitives/prelude macros, `prelude` re-exports, or exact
+ *   single-segment canonical modules (e.g., `std::result::Result`, not
+ *   `std::result::sub::Result`) match.
  */
 export function isPreludeItem(
   name: string,
@@ -208,6 +166,14 @@ export function isPreludeItem(
 ): boolean {
   if (crateName === "alloc") {
     return false;
+  }
+
+  if (moduleSegments.length === 0) {
+    const preludeMacros =
+      crateName === "core" ? CORE_PRELUDE_MACROS : STD_PRELUDE_MACROS;
+    if (preludeMacros.has(name)) {
+      return true;
+    }
   }
 
   if (crateName === "core" && STD_ONLY_PRELUDE_ITEMS.has(name)) {

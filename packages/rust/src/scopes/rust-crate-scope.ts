@@ -72,6 +72,26 @@ export interface RustCrateScopeOptions extends OutputScopeOptions {
   builtin?: boolean;
 
   /**
+   * Whether referencing this crate requires an explicit `extern crate <name>;`
+   * declaration at the consuming crate root (e.g., `alloc` in `#![no_std]` or
+   * standard crates, since `alloc` is not in Rust's automatic extern prelude).
+   */
+  needsExternCrate?: boolean;
+
+  /**
+   * Cargo package name when different from the crate name (e.g.,
+   * `"async-trait"` for crate identifier `"async_trait"`, or renamed dependency
+   * package `"http"` when `name` is `"http_v1"`).
+   */
+  package?: string;
+
+  /**
+   * Crate-level Cargo features enabled whenever any symbol from this crate is
+   * referenced.
+   */
+  features?: readonly string[];
+
+  /**
    * When this scope represents a binary target (`main.rs`) co-located inside a
    * library crate, points to the sibling library {@link RustCrateScope}.
    * References from the binary target to the library emit `use <crate_ident>::...;`
@@ -172,9 +192,14 @@ export function mergeCrateDependencies(
 export class RustCrateScope extends RustModuleScope {
   #version: string | undefined;
   #builtin: boolean;
+  #needsExternCrate: boolean;
+  #package: string | undefined;
+  #features: readonly string[] | undefined;
   #binaryForCrate: RustCrateScope | undefined;
   #libRootCount = 0;
   #binRootCount = 0;
+  #externCrates = shallowReactive<Set<string>>(new Set());
+  #externCrateCounts = new Map<string, number>();
   #dependencies = shallowReactive<Map<string, CrateDependency>>(new Map());
   #dependencyEntries = new Map<string, CrateDependency[]>();
 
@@ -190,6 +215,9 @@ export class RustCrateScope extends RustModuleScope {
     });
     this.#version = version;
     this.#builtin = options.builtin ?? false;
+    this.#needsExternCrate = options.needsExternCrate ?? false;
+    this.#package = options.package;
+    this.#features = options.features ? [...options.features] : undefined;
     this.#binaryForCrate = options.binaryForCrate;
   }
 
@@ -205,6 +233,29 @@ export class RustCrateScope extends RustModuleScope {
    */
   get builtin(): boolean {
     return this.#builtin;
+  }
+
+  /**
+   * Whether referencing this crate requires an explicit `extern crate <name>;`
+   * item at the consuming crate root (e.g., `alloc`).
+   */
+  get needsExternCrate(): boolean {
+    return this.#needsExternCrate;
+  }
+
+  /**
+   * Cargo package name when different from the crate name, if specified.
+   */
+  get package(): string | undefined {
+    return this.#package;
+  }
+
+  /**
+   * Default Cargo features enabled whenever symbols from this crate are
+   * referenced, if specified.
+   */
+  get features(): readonly string[] | undefined {
+    return this.#features;
   }
 
   /**
@@ -289,6 +340,43 @@ export class RustCrateScope extends RustModuleScope {
 
   override get enclosingCrate(): RustCrateScope {
     return this;
+  }
+
+  /**
+   * Crate identifiers that must be declared with `extern crate <ident>;` at
+   * this crate's root (`lib.rs` / `main.rs`), e.g., `"alloc"`.
+   */
+  get externCrates(): ReadonlySet<string> {
+    return this.#externCrates;
+  }
+
+  /**
+   * Register a refcounted `extern crate <crateIdent>;` declaration on this
+   * crate root.
+   */
+  addExternCrate(crateIdent: string): void {
+    const count = this.#externCrateCounts.get(crateIdent) ?? 0;
+    this.#externCrateCounts.set(crateIdent, count + 1);
+    if (count === 0) {
+      this.#externCrates.add(crateIdent);
+    }
+  }
+
+  /**
+   * Release one reference to an `extern crate <crateIdent>;` declaration. When
+   * the count reaches zero, removes it from {@link RustCrateScope.externCrates}.
+   */
+  removeExternCrate(crateIdent: string): void {
+    const count = this.#externCrateCounts.get(crateIdent);
+    if (count === undefined) {
+      return;
+    }
+    if (count <= 1) {
+      this.#externCrateCounts.delete(crateIdent);
+      this.#externCrates.delete(crateIdent);
+    } else {
+      this.#externCrateCounts.set(crateIdent, count - 1);
+    }
   }
 
   /**

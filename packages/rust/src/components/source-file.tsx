@@ -137,6 +137,12 @@ function SourceFileBody(props: SourceFileBodyProps): Children {
         child !== "",
     ),
   );
+  const externCrates = computed(() =>
+    props.scope instanceof RustCrateScope
+      ? [...props.scope.externCrates].sort((a, b) => a.localeCompare(b))
+      : [],
+  );
+  const hasExternCrates = computed(() => externCrates.value.length > 0);
   const hasMods = computed(() => props.scope.childModules.size > 0);
   const hasImports = computed(() => props.scope.imports.size > 0);
   const hasDoc = computed(() => props.doc !== undefined);
@@ -151,6 +157,22 @@ function SourceFileBody(props: SourceFileBodyProps): Children {
             props.doc
           ),
         )}
+        <Show
+          when={
+            hasExternCrates.value ||
+            hasMods.value ||
+            hasImports.value ||
+            hasChildren.value
+          }
+        >
+          <hbr />
+          <hbr />
+        </Show>
+      </Show>
+      <Show when={hasExternCrates.value}>
+        <For each={externCrates.value} hardline>
+          {(crateIdent) => code`extern crate ${crateIdent};`}
+        </For>
         <Show when={hasMods.value || hasImports.value || hasChildren.value}>
           <hbr />
           <hbr />

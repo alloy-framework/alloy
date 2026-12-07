@@ -18,6 +18,7 @@ import { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
 import {
   refSymbol,
   useImportRustSymbol,
+  useRegisterExternalMemberDependency,
   validateMemberVisibility,
 } from "../symbols/reference.jsx";
 import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
@@ -151,6 +152,7 @@ interface MemberPartEffectProps {
 function MemberPartEffect(props: MemberPartEffectProps): Children {
   const currentScope = useRustScope();
   useImportRustSymbol(() => props.importSymbol);
+  useRegisterExternalMemberDependency(() => props.memberSymbol);
 
   if (props.memberSymbol) {
     validateMemberVisibility(
@@ -285,7 +287,8 @@ const { Expression, Part, registerOuterComponent } = createAccessExpression<
 
     // For non-first parts referencing a trait method, import the owning trait
     // (never the method itself). For non-first member symbols (e.g., struct
-    // fields or inherent methods), track the symbol for visibility validation.
+    // fields, inherent methods, or trait methods), track the symbol for
+    // visibility validation and external Cargo feature registration.
     const importSymbol = first ? undefined : getOwningTraitSymbol(sym);
     const memberSymbol =
       !first && sym instanceof RustOutputSymbol && sym.isMemberSymbol

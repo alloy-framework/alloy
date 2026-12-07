@@ -2,9 +2,8 @@ import {
   computed,
   createNamedContext,
   emitSymbol,
-  isRefkey,
   memo,
-  REFKEYABLE,
+  toRefkey,
   useContext,
   type Children,
   type ComponentContext,
@@ -53,9 +52,7 @@ export interface ReferenceProps {
  * ```
  */
 export function Reference(props: ReferenceProps): Children {
-  const resolvedRefkey = isRefkey(props.refkey)
-    ? props.refkey
-    : props.refkey[REFKEYABLE]();
+  const resolvedRefkey = toRefkey(props.refkey);
   const substitutions = useContext(InferredGenericRefkeyContext);
 
   if (!substitutions) {

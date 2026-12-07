@@ -16,7 +16,7 @@ import {
 import type { ParameterDescriptor } from "../parameter-descriptor.js";
 import { createFunctionScope } from "../scopes/factories.js";
 import { analyzeBodyChildren } from "./expression-utils.js";
-import { Parameter, type ParameterInput } from "./parameters.jsx";
+import { Parameter } from "./parameters.jsx";
 
 /**
  * Non-symbol destructuring parameter descriptor for {@link ClosureExpression}
@@ -45,7 +45,10 @@ export interface ClosurePatternParameter {
  * string, a full {@link ParameterDescriptor} (including optional `pattern`,
  * `type`, and `refkey`), or a {@link ClosurePatternParameter}.
  */
-export type ClosureParameterInput = ParameterInput | ClosurePatternParameter;
+export type ClosureParameterInput =
+  | ParameterDescriptor
+  | string
+  | ClosurePatternParameter;
 
 /**
  * Props for {@link ClosureExpression}.

@@ -22,6 +22,7 @@ import {
   createFunctionSymbol,
   createMethodSymbol,
   createRustNamePolicy,
+  createVariableSymbol,
   Declaration,
   Field,
   FieldInit,
@@ -769,12 +770,74 @@ it("enforces Rust member visibility on non-first AccessExpression.Part refkey an
   );
 });
 
-it("preserves self. and Self:: member qualification for AccessExpression first-part direct symbol and refkey inside ImplBlock", () => {
+it("imports owning trait for AccessExpression trait-method calls even when shadowed by a generic parameter", () => {
+  const describeRef = refkey();
+
+  expect(
+    <Output
+      namePolicy={createRustNamePolicy()}
+      nameConflictResolver={rustNameConflictResolver}
+    >
+      <CrateDirectory name="demo" includeCargoToml={false} srcDir={null}>
+        <SourceFile path="traits.rs" pub>
+          <TraitDeclaration name="describable" pub>
+            <FunctionDeclaration
+              name="describe"
+              receiver="&self"
+              returnType="String"
+              refkey={describeRef}
+            />
+          </TraitDeclaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <FunctionDeclaration
+            name="run"
+            typeParameters={["Describable"]}
+            parameters={[
+              { name: "item", type: "&Foo" },
+              { name: "_t", type: "Describable" },
+            ]}
+            returnType="String"
+          >
+            <AccessExpression>
+              <AccessExpression.Part id="item" />
+              <AccessExpression.Part refkey={describeRef} args />
+            </AccessExpression>
+          </FunctionDeclaration>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "traits.rs": expect.any(String),
+    "lib.rs": d`
+      pub mod traits;
+
+      use crate::traits::Describable;
+
+      fn run<Describable>(item: &Foo, _t: Describable) -> String {
+          item.describe()
+      }
+    `,
+  });
+});
+
+it("preserves self. and Self:: qualification for fields/methods and rejects out-of-scope block-local direct symbols", () => {
   const serviceRef = refkey();
+  const nameFieldRef = refkey();
   const helperRef = refkey();
   const buildRef = refkey();
+  let capturedNameField: RustOutputSymbol | undefined;
   let capturedHelper: RustOutputSymbol | undefined;
   let capturedBuild: RustOutputSymbol | undefined;
+
+  function CaptureField() {
+    capturedNameField = createFieldSymbol("name", { refkeys: nameFieldRef });
+    return (
+      <MemberDeclaration symbol={capturedNameField}>
+        name: String
+      </MemberDeclaration>
+    );
+  }
 
   function CaptureMembers() {
     capturedHelper = createMethodSymbol("helper", {
@@ -802,13 +865,23 @@ it("preserves self. and Self:: member qualification for AccessExpression first-p
 
   expect(
     <Wrapper>
-      <StructDeclaration name="service" refkey={serviceRef} kind="unit" />
+      <StructDeclaration name="service" refkey={serviceRef}>
+        <List comma hardline enderPunctuation>
+          <CaptureField />
+        </List>
+      </StructDeclaration>
       <hbr />
       <ImplBlock type={serviceRef}>
         <List>
           <CaptureMembers />
           <FunctionDeclaration name="run" receiver="&self">
             <List>
+              <AccessExpression>
+                <AccessExpression.Part symbol={capturedNameField} />
+              </AccessExpression>
+              <AccessExpression>
+                <AccessExpression.Part refkey={nameFieldRef} />
+              </AccessExpression>
               <AccessExpression>
                 <AccessExpression.Part symbol={capturedHelper} args />
               </AccessExpression>
@@ -827,11 +900,15 @@ it("preserves self. and Self:: member qualification for AccessExpression first-p
       </ImplBlock>
     </Wrapper>,
   ).toRenderTo(d`
-    struct Service;
+    struct Service {
+        name: String,
+    }
     impl Service {
         fn helper(&self) {}
         fn build() {}
         fn run(&self) {
+            self.name
+            self.name
             self.helper()
             self.helper()
             Self::build()
@@ -839,4 +916,28 @@ it("preserves self. and Self:: member qualification for AccessExpression first-p
         }
     }
   `);
+
+  let capturedLocal: RustOutputSymbol | undefined;
+  function CaptureLocal() {
+    capturedLocal = createVariableSymbol("secret");
+    return <Declaration symbol={capturedLocal}>let secret = 1;</Declaration>;
+  }
+
+  expect(() =>
+    render(
+      <Wrapper>
+        <FunctionDeclaration name="leak_symbol">
+          <BlockExpression>
+            <CaptureLocal />
+          </BlockExpression>
+          <hbr />
+          <AccessExpression>
+            <AccessExpression.Part symbol={capturedLocal} />
+          </AccessExpression>
+        </FunctionDeclaration>
+      </Wrapper>,
+    ),
+  ).toThrow(
+    /Cannot reference local symbol 'secret' outside its enclosing lexical scope/,
+  );
 });

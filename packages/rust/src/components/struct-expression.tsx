@@ -94,8 +94,9 @@ export type FieldInitProps = FieldInitWithNameProps | FieldInitWithRefkeyProps;
  *
  * Captures and emits the struct type symbol from `type` so enclosing
  * {@link LetStatement} bindings infer the struct type for `memberRefkey()`.
- * Separate multiple {@link FieldInit} children with `<List comma hardline
- * enderPunctuation>` or `<For comma hardline enderPunctuation>`.
+ * Separate multiple {@link FieldInit} children with
+ * `<List comma hardline enderPunctuation>` or
+ * `<For comma hardline enderPunctuation>`.
  *
  * @example
  * ```tsx

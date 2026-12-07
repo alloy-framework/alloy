@@ -101,12 +101,25 @@ interface SymbolImportRegistration {
   useModuleImportLookup: boolean;
 }
 
+interface RegisterSymbolImportOptions {
+  /**
+   * When `true`, the caller only needs the symbol brought into scope at module
+   * level (e.g., importing an owning trait for `.method()` lookup) and does
+   * not emit the returned qualified prefix. Skips the `qualifiedPrefix`
+   * shadowing shortcut so `addUse()` always registers a module-level `use`
+   * import (aliased if needed on module-level collisions).
+   */
+  importOnly?: boolean;
+}
+
 function registerSymbolImport(
   lexicalDeclaration: RustOutputSymbol,
   currentScope: RustScopeBase,
   currentModuleScope: RustModuleScope,
   crateContext: CrateContextValue | undefined,
+  options: RegisterSymbolImportOptions = {},
 ): SymbolImportRegistration {
+  const importOnly = Boolean(options.importOnly);
   const declarationName = untrack(() => lexicalDeclaration.name);
   const sourceCrate = currentModuleScope.enclosingCrate;
   const declarationScope = lexicalDeclaration.scope as
@@ -161,10 +174,19 @@ function registerSymbolImport(
         lexicalDeclaration,
       )
     ) {
-      qualifiedPrefix = buildModulePath(
+      const preludePath = buildModulePath(
         toRustCrateIdent(targetCrate.name),
         targetModule instanceof RustModuleScope ? targetModule : undefined,
       );
+      if (importOnly) {
+        localSymbol = untrack(() =>
+          currentModuleScope.addUse(preludePath, lexicalDeclaration),
+        );
+        useModuleImportLookup = true;
+        onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
+      } else {
+        qualifiedPrefix = preludePath;
+      }
     }
   } else if (isExternalCrate) {
     const resolvedTargetModule =
@@ -213,6 +235,7 @@ function registerSymbolImport(
     }
 
     if (
+      !importOnly &&
       isShadowedInEnclosingScopes(
         declarationName,
         spaceKeys,
@@ -264,6 +287,7 @@ function registerSymbolImport(
 
     const sameCratePath = buildModulePath("crate", targetModule);
     if (
+      !importOnly &&
       isShadowedInEnclosingScopes(
         declarationName,
         spaceKeys,
@@ -281,6 +305,7 @@ function registerSymbolImport(
       onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
     }
   } else if (
+    !importOnly &&
     declarationScope instanceof RustModuleScope &&
     declarationScope === currentModuleScope &&
     isShadowedInEnclosingScopes(
@@ -301,6 +326,10 @@ function registerSymbolImport(
  * Reactively ensure a Rust symbol (such as an owning trait for a trait method
  * call) is imported into the enclosing module scope via the standard Rust `use`
  * and visibility pipeline, without emitting identifier text.
+ *
+ * Always registers a module-level `use` import (aliased automatically on
+ * module-level conflicts) even when an enclosing generic parameter or local
+ * binding shadows the trait's name.
  *
  * @internal
  */
@@ -327,6 +356,7 @@ export function useImportRustSymbol(
       currentScope,
       currentModuleScope,
       crateContext,
+      { importOnly: true },
     );
   });
 }
@@ -343,6 +373,32 @@ function findEnclosingScope(
     cursor = cursor.parent as RustScopeBase | undefined;
   }
   return undefined;
+}
+
+function computePathDown(
+  currentScope: RustScopeBase,
+  targetScope: RustScopeBase | undefined,
+): RustScopeBase[] {
+  if (!targetScope) {
+    return [];
+  }
+
+  const currentAncestors = new Set<RustScopeBase>();
+  let cursor: RustScopeBase | undefined = currentScope;
+  while (cursor) {
+    currentAncestors.add(cursor);
+    cursor = cursor.parent as RustScopeBase | undefined;
+  }
+
+  const pathDown: RustScopeBase[] = [];
+  cursor = targetScope;
+  while (cursor && !currentAncestors.has(cursor)) {
+    pathDown.push(cursor);
+    cursor = cursor.parent as RustScopeBase | undefined;
+  }
+
+  pathDown.reverse();
+  return pathDown;
 }
 
 /**
@@ -389,36 +445,11 @@ export function refSymbol(
     }
 
     const targetScope = target.scope as RustScopeBase | undefined;
+    const pathDown = computePathDown(currentScope, targetScope);
+    validateSymbolReachable(pathDown, target);
+
     if (targetScope instanceof RustTraitImplScope) {
-      const enclosingTraitImpl = findEnclosingScope(
-        currentScope,
-        (scope) => scope === targetScope,
-      );
-      if (!enclosingTraitImpl) {
-        throw new Error(
-          `Cannot reference local symbol '${target.name}' outside its enclosing lexical scope.`,
-        );
-      }
-
-      return [
-        buildReferenceChildren(enclosingTraitImpl, target, target, []),
-        target,
-      ];
-    }
-
-    if (
-      targetScope instanceof RustLexicalScope ||
-      targetScope instanceof RustGenericScope
-    ) {
-      const reachable = findEnclosingScope(
-        currentScope,
-        (scope) => scope === targetScope,
-      );
-      if (!reachable) {
-        throw new Error(
-          `Cannot reference local symbol '${target.name}' outside its enclosing lexical scope.`,
-        );
-      }
+      return [buildReferenceChildren(targetScope, target, target, []), target];
     }
 
     const { localSymbol, qualifiedPrefix, useModuleImportLookup } =

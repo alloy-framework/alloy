@@ -3,7 +3,9 @@ import {
   DeclarationContext,
   memberRefkey,
   Output,
+  printTree,
   refkey,
+  renderTree,
   Scope,
   takeSymbols,
   useContext,
@@ -12,6 +14,7 @@ import { d } from "@alloy-js/core/testing";
 import { expect, it } from "vitest";
 
 import {
+  BlockScope,
   CrateDirectory,
   createCrateScope,
   createEnumSymbol,
@@ -1596,6 +1599,228 @@ it("reactively aliases conflicting pub use, deduplicates private UseStatement, a
       }
     `,
   });
+});
+
+it("enforces Rust E0365 re-export visibility bounds on pub use", () => {
+  // Rejects `pub use` of a `pub(crate)` item
+  const crateOnlyRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+          <SourceFile path="internal.rs">
+            <Declaration
+              name="CrateOnly"
+              nameKind="struct"
+              pub="crate"
+              refkey={crateOnlyRef}
+            >
+              struct <Name />;
+            </Declaration>
+          </SourceFile>
+          <SourceFile path="lib.rs">
+            <UseStatement pub refkey={crateOnlyRef} />
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ).toRenderTo({});
+  }).toThrow(/wider than its declared visibility/i);
+
+  // Rejects `pub use` of a private item from the same module
+  const sameModPrivRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+          <SourceFile path="lib.rs">
+            <Declaration name="Priv" nameKind="struct" refkey={sameModPrivRef}>
+              struct <Name />;
+            </Declaration>
+            <hbr />
+            <UseStatement pub refkey={sameModPrivRef} alias="Exposed" />
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ).toRenderTo({});
+  }).toThrow(/wider than its declared visibility/i);
+
+  // Allows `pub(crate) use` of a `pub(crate)` item
+  const okCrateRef = refkey();
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="internal.rs">
+          <Declaration
+            name="Internal"
+            nameKind="struct"
+            pub="crate"
+            refkey={okCrateRef}
+          >
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <UseStatement pub="crate" refkey={okCrateRef} />
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "internal.rs": d`
+      pub(crate) struct Internal;
+    `,
+    "lib.rs": d`
+      mod internal;
+
+      pub(crate) use crate::internal::Internal;
+    `,
+  });
+});
+
+it("keeps block-scoped UseStatement local without suppressing sibling module-level auto imports", () => {
+  const userRef = refkey();
+
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <Declaration name="User" nameKind="struct" pub refkey={userRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          fn first(){" "}
+          <BlockScope>
+            <UseStatement refkey={userRef} />
+            <hbr />
+            let _: {userRef};
+          </BlockScope>
+          <hbr />
+          fn second() <BlockScope>let _: {userRef};</BlockScope>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub struct User;
+    `,
+    "lib.rs": d`
+      pub mod models;
+
+      use crate::models::User;
+
+      fn first() {
+          use crate::models::User;
+          let _: User;
+      }
+      fn second() {
+          let _: User;
+      }
+    `,
+  });
+});
+
+it("supports auto-to-explicit aliased transitions, multiple distinct aliases for one target, and reactive post-render target renames", () => {
+  // 1. Auto import before explicit aliased `<UseStatement alias="Config" />` beside local `struct Config;`
+  const userRef1 = refkey();
+  expect(
+    <Output nameConflictResolver={rustNameConflictResolver}>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <Declaration name="User" nameKind="struct" pub refkey={userRef1}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <Declaration name="Config" nameKind="struct" pub>
+            struct <Name />;
+          </Declaration>
+          <hbr />
+          type Before = {userRef1};
+          <hbr />
+          <UseStatement refkey={userRef1} alias="Config" />
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub struct User;
+    `,
+    "lib.rs": d`
+      pub mod models;
+
+      pub struct Config;
+      type Before = Config_2;
+      use crate::models::User as Config_2;
+    `,
+  });
+
+  // 2. Two distinct explicit aliases for the same target (`as A` and `as B`)
+  const userRef2 = refkey();
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <Declaration name="User" nameKind="struct" pub refkey={userRef2}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <UseStatement refkey={userRef2} alias="A" />
+          <hbr />
+          <UseStatement refkey={userRef2} alias="B" />
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub struct User;
+    `,
+    "lib.rs": d`
+      pub mod models;
+
+      use crate::models::User as A;
+      use crate::models::User as B;
+    `,
+  });
+
+  // 3. Reactive post-render rename of target updates explicit `<UseStatement>`
+  const userRef3 = refkey();
+  let targetSym: NamedTypeSymbol;
+
+  const tree = renderTree(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          {() => {
+            targetSym = createStructSymbol("User", {
+              pub: true,
+              refkeys: userRef3,
+            });
+            return (
+              <Declaration symbol={targetSym}>
+                struct <Name />;
+              </Declaration>
+            );
+          }}
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <UseStatement refkey={userRef3} />
+          <hbr />
+          type Alias = {userRef3};
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  );
+
+  expect(printTree(tree)).toContain("use crate::models::User;");
+  expect(printTree(tree)).toContain("type Alias = User;");
+
+  targetSym!.name = "Renamed";
+
+  const afterRename = printTree(tree);
+  expect(afterRename).toContain("pub struct Renamed;");
+  expect(afterRename).toContain("use crate::models::Renamed;");
+  expect(afterRename).toContain("type Alias = Renamed;");
 });
 
 it("emits qualified path when an imported symbol is shadowed by an intervening generic or lexical binding", () => {

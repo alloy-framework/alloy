@@ -677,6 +677,47 @@ it("separates lib.rs and main.rs targets in the same CrateDirectory and evaluate
   });
 });
 
+it("emits both [lib] and [[bin]] in Cargo.toml when lib.rs and main.rs coexist under non-standard srcDir", () => {
+  const libItemRef = refkey();
+
+  expect(
+    <Output>
+      <CrateDirectory name="dual-pkg" path="dual-pkg" srcDir={null}>
+        <SourceFile path="lib.rs">
+          <Declaration name="Core" nameKind="struct" pub refkey={libItemRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="main.rs">
+          fn main() {"{"} let _: {libItemRef}; {"}"}
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "dual-pkg/Cargo.toml": d`
+      [package]
+      name = "dual-pkg"
+      version = "0.1.0"
+      edition = "2021"
+
+      [lib]
+      path = "lib.rs"
+
+      [[bin]]
+      name = "dual-pkg"
+      path = "main.rs"
+    `,
+    "dual-pkg/lib.rs": d`
+      pub struct Core;
+    `,
+    "dual-pkg/main.rs": d`
+      use dual_pkg::Core;
+
+      fn main() { let _: Core; }
+    `,
+  });
+});
+
 it("provides working stc wrappers, RefkeyableObject references, VisibilityPrefix, and createRustTestWrapper", () => {
   const { Wrapper, defkey } = createRustTestWrapper({
     namePolicy: createRustNamePolicy(),

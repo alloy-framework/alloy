@@ -1,4 +1,11 @@
-import { shallowReactive, type OutputScopeOptions } from "@alloy-js/core";
+import {
+  shallowReactive,
+  track,
+  TrackOpTypes,
+  trigger,
+  TriggerOpTypes,
+  type OutputScopeOptions,
+} from "@alloy-js/core";
 
 import {
   RustModuleScope,
@@ -166,7 +173,8 @@ export class RustCrateScope extends RustModuleScope {
   #version: string | undefined;
   #builtin: boolean;
   #binaryForCrate: RustCrateScope | undefined;
-  #hasLibRoot = false;
+  #libRootCount = 0;
+  #binRootCount = 0;
   #dependencies = shallowReactive<Map<string, CrateDependency>>(new Map());
   #dependencyEntries = new Map<string, CrateDependency[]>();
 
@@ -208,16 +216,75 @@ export class RustCrateScope extends RustModuleScope {
   }
 
   /**
-   * Whether a `lib.rs` root source file has been mounted in this crate scope.
+   * Whether at least one `lib.rs` root source file is mounted in this crate.
    *
+   * @reactive
    * @internal
    */
   get hasLibRoot(): boolean {
-    return this.#hasLibRoot;
+    track(this, TrackOpTypes.GET, "hasLibRoot");
+    return this.#libRootCount > 0;
   }
 
-  set hasLibRoot(value: boolean) {
-    this.#hasLibRoot = value;
+  /**
+   * Whether at least one `main.rs` binary root source file is mounted in this crate.
+   *
+   * @reactive
+   * @internal
+   */
+  get hasBinRoot(): boolean {
+    track(this, TrackOpTypes.GET, "hasBinRoot");
+    return this.#binRootCount > 0;
+  }
+
+  /**
+   * Register a mounted `lib.rs` root file, returning an idempotent cleanup
+   * callback for `onCleanup`.
+   *
+   * @internal
+   */
+  registerLibRoot(): () => void {
+    const prev = this.#libRootCount > 0;
+    this.#libRootCount++;
+    if (!prev) {
+      trigger(this, TriggerOpTypes.SET, "hasLibRoot", true, false);
+    }
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      this.#libRootCount = Math.max(0, this.#libRootCount - 1);
+      if (this.#libRootCount === 0) {
+        trigger(this, TriggerOpTypes.SET, "hasLibRoot", false, true);
+      }
+    };
+  }
+
+  /**
+   * Register a mounted `main.rs` binary root file, returning an idempotent
+   * cleanup callback for `onCleanup`.
+   *
+   * @internal
+   */
+  registerBinRoot(): () => void {
+    const prev = this.#binRootCount > 0;
+    this.#binRootCount++;
+    if (!prev) {
+      trigger(this, TriggerOpTypes.SET, "hasBinRoot", true, false);
+    }
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      this.#binRootCount = Math.max(0, this.#binRootCount - 1);
+      if (this.#binRootCount === 0) {
+        trigger(this, TriggerOpTypes.SET, "hasBinRoot", false, true);
+      }
+    };
   }
 
   override get enclosingCrate(): RustCrateScope {

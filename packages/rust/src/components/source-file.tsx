@@ -225,15 +225,13 @@ export function SourceFile(props: SourceFileProps): Children {
   let scope: RustModuleScope;
 
   if (scopeParent instanceof RustCrateScope && singleFile === "lib.rs") {
-    scopeParent.hasLibRoot = true;
-    onCleanup(() => {
-      scopeParent.hasLibRoot = false;
-    });
+    onCleanup(scopeParent.registerLibRoot());
     scope = scopeParent;
   } else if (
     scopeParent instanceof RustCrateScope &&
     singleFile === "main.rs"
   ) {
+    onCleanup(scopeParent.registerBinRoot());
     // In Cargo, `main.rs` in a library crate (or alongside `lib.rs`) is a
     // separate binary crate target that imports from the library via
     // `use <crate_ident>::...;`. A binary-only crate (`crateType === "bin"`

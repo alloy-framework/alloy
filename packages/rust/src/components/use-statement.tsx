@@ -10,6 +10,7 @@ import {
   resolve,
   unresolvedRefkey,
   untrack,
+  watch,
   type Children,
   type Refkey,
   type RefkeyableObject,
@@ -18,6 +19,7 @@ import {
 import { RUST_USE_IMPORT_METADATA } from "../name-conflict-resolver.js";
 import { useRustScopeIfPresent } from "../scopes/contexts.js";
 import { RustCrateScope } from "../scopes/rust-crate-scope.js";
+import { RustLexicalScope } from "../scopes/rust-lexical-scope.js";
 import {
   getModuleSpacesForSymbol,
   RustModuleScope,
@@ -26,6 +28,7 @@ import type { RustScopeBase } from "../scopes/rust-scope.js";
 import {
   buildModulePath,
   checkAncestorModuleVisibility,
+  isVisibilityAtMost,
   isVisibleFrom,
   memberResolver,
   toRustCrateIdent,
@@ -63,10 +66,11 @@ export interface UseStatementPropsWithPath extends RustVisibilityProps {
 /**
  * Props for {@link UseStatement} driven by a {@link Refkey} or
  * {@link RefkeyableObject}. Resolves the target symbol's full crate-relative or
- * external-crate module path reactively, enforces reachability and visibility,
- * deduplicates private imports with automatic `<UseStatements />`, and
- * registers a re-exported alias symbol in the enclosing module scope when
- * `pub` is set.
+ * external-crate module path reactively, enforces reachability and visibility
+ * (including Rust E0365 re-export visibility rules), deduplicates module-level
+ * private imports with automatic `<UseStatements />`, keeps block-scoped
+ * imports local to their enclosing lexical scope, and registers a re-exported
+ * alias symbol in the enclosing module scope when `pub` is set.
  */
 export interface UseStatementPropsWithRefkey extends RustVisibilityProps {
   /**
@@ -97,15 +101,36 @@ export type UseStatementProps =
   | UseStatementPropsWithPath
   | UseStatementPropsWithRefkey;
 
+interface UseTargetPathProps {
+  modulePath: string;
+  lexicalDeclaration: RustOutputSymbol;
+  memberPath: RustOutputSymbol[];
+}
+
+function UseTargetPath(props: UseTargetPathProps): Children {
+  return memo(() => {
+    const segments = [
+      props.modulePath,
+      props.lexicalDeclaration.name,
+      ...props.memberPath.map((member) => member.name),
+    ];
+    return segments.join("::");
+  });
+}
+
 interface UseAliasSuffixProps {
   target: RustOutputSymbol;
-  local: RustOutputSymbol;
+  local?: RustOutputSymbol;
+  staticAlias?: string;
 }
 
 function UseAliasSuffix(props: UseAliasSuffixProps): Children {
-  return memo(() =>
-    props.local.name !== props.target.name ? code` as ${props.local.name}` : "",
-  );
+  return memo(() => {
+    const localName = props.local ? props.local.name : props.staticAlias;
+    return localName !== undefined && localName !== props.target.name
+      ? code` as ${localName}`
+      : "";
+  });
 }
 
 /**
@@ -113,14 +138,17 @@ function UseAliasSuffix(props: UseAliasSuffixProps): Children {
  * `symbol` strings and reactive `refkey` targets, with optional visibility
  * (`pub use`) and aliasing (`as Alias`).
  *
- * When `refkey` and `pub` are provided inside a Rust module, registers a
- * re-exported alias symbol in the enclosing module scope (reactively emitting
- * `as <deconflictedName>` on name collisions) so downstream modules can
- * reference the re-export via `reexportRefkey`.
- *
- * When `refkey` is provided without `pub`, registers an explicit import binding
- * on the enclosing module scope so subsequent `ref()` references reuse it
- * without emitting a duplicate automatic `use` in `<UseStatements />`.
+ * - When `refkey` and `pub` are provided at module level, validates that the
+ *   re-export visibility does not exceed the target item's visibility (E0365)
+ *   and registers a re-exported alias symbol (reactively emitting
+ *   `as <deconflictedName>` on name collisions).
+ * - When `refkey` is provided without `pub` at module level, registers an
+ *   explicit import binding on the enclosing module scope so subsequent `ref()`
+ *   references reuse it without emitting a duplicate automatic `use` in
+ *   `<UseStatements />`.
+ * - When rendered inside a lexical block (e.g., `BlockScope`), registers the
+ *   binding locally in that block so it does not suppress module-level auto
+ *   imports needed by sibling functions.
  *
  * @example
  * ```tsx
@@ -137,6 +165,8 @@ export function UseStatement(props: UseStatementProps): Children {
     currentScope?.enclosingModule instanceof RustModuleScope
       ? currentScope.enclosingModule
       : undefined;
+  const isModuleLevel =
+    currentModule !== undefined && currentScope === currentModule;
 
   if ("refkey" in props) {
     const resolvedRefkey = isRefkey(props.refkey)
@@ -194,7 +224,7 @@ export function UseStatement(props: UseStatementProps): Children {
           );
           if (!ancestorCheck.visible) {
             throw new Error(
-              `Cannot reference symbol '${lexicalDeclaration.name}' through non-public module '${ancestorCheck.blockedModule!.name}' in external crate '${targetCrate.name}'.`,
+              `Cannot reference symbol '${untrack(() => lexicalDeclaration.name)}' through non-public module '${ancestorCheck.blockedModule!.name}' in external crate '${targetCrate.name}'.`,
             );
           }
           if (
@@ -207,7 +237,7 @@ export function UseStatement(props: UseStatementProps): Children {
             )
           ) {
             throw new Error(
-              `Cannot reference non-public symbol '${lexicalDeclaration.name}' from external crate '${targetCrate.name}'.`,
+              `Cannot reference non-public symbol '${untrack(() => lexicalDeclaration.name)}' from external crate '${targetCrate.name}'.`,
             );
           }
         } else if (
@@ -223,7 +253,7 @@ export function UseStatement(props: UseStatementProps): Children {
           );
           if (!ancestorCheck.visible) {
             throw new Error(
-              `Cannot reference symbol '${lexicalDeclaration.name}' through private or restricted module '${ancestorCheck.blockedModule!.name}' from module '${currentModule.name}'.`,
+              `Cannot reference symbol '${untrack(() => lexicalDeclaration.name)}' through private or restricted module '${ancestorCheck.blockedModule!.name}' from module '${currentModule.name}'.`,
             );
           }
           if (
@@ -236,7 +266,7 @@ export function UseStatement(props: UseStatementProps): Children {
             )
           ) {
             throw new Error(
-              `Cannot reference private or restricted symbol '${lexicalDeclaration.name}' from module '${currentModule.name}'.`,
+              `Cannot reference private or restricted symbol '${untrack(() => lexicalDeclaration.name)}' from module '${currentModule.name}'.`,
             );
           }
         }
@@ -258,15 +288,12 @@ export function UseStatement(props: UseStatementProps): Children {
         onCleanup(() => depOwner.removeDependency(targetCrate.name, depSpec));
       }
 
-      const declName = untrack(() => lexicalDeclaration.name);
-      const memberSegments = memberPath.map((m) => untrack(() => m.name));
-      const fullPath = [modulePath, declName, ...memberSegments].join("::");
-      const finalName = untrack(() => finalSym.name);
-      const localName = props.alias ?? finalName;
+      const initialFinalName = untrack(() => finalSym.name);
+      const localName = props.alias ?? initialFinalName;
 
       let localBindingSym: RustOutputSymbol | undefined;
 
-      if (currentModule) {
+      if (isModuleLevel && currentModule) {
         const hasPub =
           toRustVisibility(props.pub) !== undefined || isRustPubIn(props.pub);
 
@@ -286,35 +313,98 @@ export function UseStatement(props: UseStatementProps): Children {
               metadata: { [RUST_USE_IMPORT_METADATA]: true },
             }),
           );
-          applyVisibility(reexportSym, () => props.pub, {
-            declaringModule: currentModule,
-            scope: currentScope,
+          const validateReexportVisibility = () => {
+            const reexportVis = reexportSym.visibility;
+            if (
+              reexportVis !== undefined &&
+              !isVisibilityAtMost(
+                reexportVis,
+                currentModule,
+                lexicalDeclaration.visibility,
+                targetModule,
+                isSameCrate,
+              )
+            ) {
+              throw new Error(
+                `Cannot re-export '${untrack(() => lexicalDeclaration.name)}' with visibility '${reexportVis}' wider than its declared visibility '${lexicalDeclaration.visibility ?? "private"}'.`,
+              );
+            }
+          };
+
+          try {
+            applyVisibility(reexportSym, () => props.pub, {
+              declaringModule: currentModule,
+              scope: currentScope,
+            });
+            validateReexportVisibility();
+            effect(validateReexportVisibility);
+          } catch (error) {
+            reexportSym.delete();
+            throw error;
+          }
+          const stopNameWatch = watch(
+            () => finalSym.name,
+            (newName) => {
+              if (props.alias === undefined) {
+                reexportSym.name = newName;
+              }
+            },
+          );
+          onCleanup(() => {
+            stopNameWatch();
+            reexportSym.delete();
           });
-          onCleanup(() => reexportSym.delete());
           localBindingSym = reexportSym;
         } else {
-          const explicitSym = untrack(() =>
+          const acquired = untrack(() =>
             currentModule.addExplicitUse(finalSym, props.alias),
           );
-          onCleanup(() => currentModule.removeExplicitUse(finalSym));
-          localBindingSym = explicitSym;
+          onCleanup(() => acquired.release());
+          localBindingSym = acquired.symbol;
         }
+      } else if (currentScope instanceof RustLexicalScope) {
+        // Block-scoped `use` creates a binding local to the lexical scope
+        // without suppressing module-level auto imports needed by siblings.
+        const targetSpaces = getModuleSpacesForSymbol(currentScope, finalSym);
+        const blockAliasSym = untrack(() =>
+          createSymbol(RustOutputSymbol, localName, targetSpaces, {
+            binder: currentScope.binder,
+            aliasTarget: finalSym,
+            isLocalImport: true,
+            symbolKind: finalSym.symbolKind,
+            ignoreNamePolicy: true,
+            metadata: { [RUST_USE_IMPORT_METADATA]: true },
+          }),
+        );
+        const stopNameWatch = watch(
+          () => finalSym.name,
+          (newName) => {
+            if (props.alias === undefined) {
+              blockAliasSym.name = newName;
+            }
+          },
+        );
+        onCleanup(() => {
+          stopNameWatch();
+          blockAliasSym.delete();
+        });
+        localBindingSym = blockAliasSym;
       }
-
-      const staticAliasPart =
-        !localBindingSym && props.alias && props.alias !== finalName
-          ? ` as ${props.alias}`
-          : "";
 
       return (
         <>
           <VisibilityPrefix pub={props.pub} />
-          {code`use ${fullPath}`}
-          {localBindingSym ? (
-            <UseAliasSuffix target={finalSym} local={localBindingSym} />
-          ) : (
-            staticAliasPart
-          )}
+          {code`use `}
+          <UseTargetPath
+            modulePath={modulePath}
+            lexicalDeclaration={lexicalDeclaration}
+            memberPath={memberPath}
+          />
+          <UseAliasSuffix
+            target={finalSym}
+            local={localBindingSym}
+            staticAlias={props.alias}
+          />
           ;
         </>
       );
@@ -323,11 +413,17 @@ export function UseStatement(props: UseStatementProps): Children {
     return <>{rendered}</>;
   }
 
-  if (currentModule) {
+  if (isModuleLevel && currentModule) {
     effect(() => {
       const localName = props.alias ?? props.symbol;
       untrack(() => currentModule.addExplicitUseName(localName));
       onCleanup(() => currentModule.removeExplicitUseName(localName));
+    });
+  } else if (currentScope instanceof RustLexicalScope) {
+    effect(() => {
+      const localName = props.alias ?? props.symbol;
+      untrack(() => currentScope.addExplicitUseName(localName));
+      onCleanup(() => currentScope.removeExplicitUseName(localName));
     });
   }
 

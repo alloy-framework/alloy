@@ -317,6 +317,42 @@ it("deconflicts unit and tuple structs (hasValueConstructor) against same-named 
       fn demo() { let _: Token_2 = Token_2; Token(); }
     `,
   });
+  // 3-symbol cross-namespace collision: type Token (types), unit struct Token (types+values), fn Token (values)
+  const aliasRef = refkey();
+  const structRef = refkey();
+  const fnRef = refkey();
+
+  expect(
+    <Output nameConflictResolver={rustNameConflictResolver}>
+      <SourceFile path="lib.rs">
+        <Declaration name="Token" nameKind="type-alias" refkey={aliasRef}>
+          type <Name /> = ();
+        </Declaration>
+        <hbr />
+        <Declaration
+          name="Token"
+          nameKind="struct"
+          hasValueConstructor
+          refkey={structRef}
+        >
+          struct <Name />;
+        </Declaration>
+        <hbr />
+        <Declaration name="Token" nameKind="function" refkey={fnRef}>
+          fn <Name />
+          () {"{}"}
+        </Declaration>
+        <hbr />
+        fn demo() {"{"} let _: {aliasRef} = (); let _: {structRef} = {structRef}
+        ; {fnRef}(); {"}"}
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    type Token = ();
+    struct Token_2;
+    fn Token_3() {}
+    fn demo() { let _: Token = (); let _: Token_2 = Token_2; Token_3(); }
+  `);
 });
 
 it("reclaims plain names when a conflicting symbol is removed", () => {

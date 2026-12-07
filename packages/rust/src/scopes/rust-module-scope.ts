@@ -69,13 +69,33 @@ export interface RustImportedSymbol {
   target: RustOutputSymbol;
 }
 
-interface UseImportEntry {
-  record: RustImportedSymbol;
-  path: string | undefined;
-  autoRefCount: number;
-  explicitRefCount: number;
-  explicitAlias: string | undefined;
+interface ExplicitUseSlot {
+  alias: string | undefined;
+  local: RustOutputSymbol;
+  refCount: number;
   stopWatch: () => void;
+}
+
+interface TargetImportState {
+  autoRecord?: RustImportedSymbol;
+  autoPath?: string;
+  autoRefCount: number;
+  autoStopWatch?: () => void;
+  /**
+   * Explicit `<UseStatement refkey={...} />` bindings keyed by requested alias
+   * (`undefined` for unaliased `use path::Sym;`, string for `as Alias`).
+   */
+  explicitSlots: Map<string | undefined, ExplicitUseSlot>;
+}
+
+/**
+ * Result returned by {@link RustModuleScope.addExplicitUse}.
+ *
+ * @internal
+ */
+export interface AcquiredExplicitUse {
+  symbol: RustOutputSymbol;
+  release: () => void;
 }
 
 interface ChildModuleRegistration {
@@ -132,12 +152,13 @@ const TYPE_NAMESPACE_KINDS = new Set<RustSymbolKind>([
 
 /**
  * Determine which declaration space(s) (`types`, `values`, or both for unit
- * and tuple structs) a Rust symbol occupies inside a {@link RustModuleScope}.
+ * and tuple structs) a Rust symbol occupies inside a scope with `types` and
+ * `values` spaces (such as {@link RustModuleScope} or {@link RustLexicalScope}).
  *
  * @internal
  */
 export function getModuleSpacesForSymbol(
-  moduleScope: RustModuleScope,
+  scope: { types: OutputSpace; values: OutputSpace },
   symbol: RustOutputSymbol,
 ): OutputSpace[] {
   const dealiasSym = symbol.dealias();
@@ -147,17 +168,17 @@ export function getModuleSpacesForSymbol(
       symbol.spaces.some((s) => s.key === "values"));
 
   if (hasValueCtor) {
-    return [moduleScope.types, moduleScope.values];
+    return [scope.types, scope.values];
   }
 
   if (
     TYPE_NAMESPACE_KINDS.has(symbol.symbolKind) ||
     symbol.spaces.some((space) => space.key === "types")
   ) {
-    return [moduleScope.types];
+    return [scope.types];
   }
 
-  return [moduleScope.values];
+  return [scope.values];
 }
 
 /**
@@ -197,7 +218,7 @@ export class RustModuleScope extends RustScopeBase {
   #importedSymbols = shallowReactive<Map<RustOutputSymbol, RustOutputSymbol>>(
     new Map(),
   );
-  #importEntries = new Map<RustOutputSymbol, UseImportEntry>();
+  #importStates = new Map<RustOutputSymbol, TargetImportState>();
   #explicitUseCounts = shallowReactive<Map<string, number>>(new Map());
   #childModules = shallowReactive<Map<string, RustModuleDeclaration>>(
     new Map(),
@@ -282,20 +303,28 @@ export class RustModuleScope extends RustScopeBase {
    * that binding without adding a duplicate entry to {@link imports}.
    */
   addUse(path: string, targetSymbol: RustOutputSymbol): RustOutputSymbol {
-    const existing = this.#importEntries.get(targetSymbol);
-    if (existing) {
-      existing.autoRefCount++;
-      existing.path ??= path;
-      if (existing.explicitRefCount === 0) {
-        this.#addImportRecord(existing.path, existing.record);
-      }
-      return existing.record.local;
+    let state = this.#importStates.get(targetSymbol);
+    if (!state) {
+      state = {
+        autoRefCount: 0,
+        explicitSlots: new Map(),
+      };
+      this.#importStates.set(targetSymbol, state);
     }
 
-    const entry = this.#createImportEntry(targetSymbol, path, undefined);
-    entry.autoRefCount = 1;
-    this.#addImportRecord(path, entry.record);
-    return entry.record.local;
+    state.autoRefCount++;
+    state.autoPath = path;
+
+    if (state.explicitSlots.size > 0) {
+      const preferred = this.#selectPreferredExplicitSymbol(state)!;
+      this.#importedSymbols.set(targetSymbol, preferred);
+      return preferred;
+    }
+
+    if (!state.autoRecord) {
+      this.#activateAutoImport(targetSymbol, state, path);
+    }
+    return state.autoRecord!.local;
   }
 
   /**
@@ -305,85 +334,143 @@ export class RustModuleScope extends RustScopeBase {
    * symbols can reclaim their unaliased names.
    */
   removeUse(targetSymbol: RustOutputSymbol): void {
-    const entry = this.#importEntries.get(targetSymbol);
-    if (!entry) {
+    const state = this.#importStates.get(targetSymbol);
+    if (!state) {
       return;
     }
 
-    if (entry.autoRefCount > 0) {
-      entry.autoRefCount--;
+    if (state.autoRefCount > 0) {
+      state.autoRefCount--;
     }
 
-    if (entry.autoRefCount === 0 && entry.explicitRefCount === 0) {
-      this.#teardownImportEntry(targetSymbol, entry);
+    if (state.autoRefCount === 0) {
+      this.#deactivateAutoImport(state);
+      if (state.explicitSlots.size === 0) {
+        this.#importedSymbols.delete(targetSymbol);
+        this.#importStates.delete(targetSymbol);
+      }
     }
   }
 
   /**
    * Register an explicit (manual) `<UseStatement refkey={...} />` binding in
-   * this module scope so subsequent `ref()` calls reuse it instead of emitting
-   * a duplicate automatic `use` statement in `<UseStatements />`.
+   * this module scope keyed by `(targetSymbol, alias)`.
+   *
+   * Each distinct alias gets its own local symbol with `originalName` equal to
+   * the requested alias so `canonicalName` participates accurately in name
+   * conflict resolution and multiple aliases for the same target (`as A` and
+   * `as B`) coexist without overwriting each other. Any active automatic
+   * import for `targetSymbol` is suppressed in favor of the explicit binding
+   * and restored automatically if all explicit bindings unmount.
    *
    * @internal
    */
   addExplicitUse(
     targetSymbol: RustOutputSymbol,
     alias?: string,
-  ): RustOutputSymbol {
-    const existing = this.#importEntries.get(targetSymbol);
-    if (existing) {
-      existing.explicitRefCount++;
-      if (alias !== undefined) {
-        existing.explicitAlias = alias;
-        existing.record.local.name = alias;
-      }
-      if (existing.path !== undefined) {
-        this.#removeImportRecord(existing.path, existing.record);
-      }
-      return existing.record.local;
+  ): AcquiredExplicitUse {
+    let state = this.#importStates.get(targetSymbol);
+    if (!state) {
+      state = {
+        autoRefCount: 0,
+        explicitSlots: new Map(),
+      };
+      this.#importStates.set(targetSymbol, state);
     }
 
-    const entry = this.#createImportEntry(targetSymbol, undefined, alias);
-    entry.explicitRefCount = 1;
-    return entry.record.local;
+    // Any existing automatic import is replaced by the explicit binding(s) so
+    // we don't emit a duplicate `use` in `<UseStatements />`.
+    this.#deactivateAutoImport(state);
+
+    let slot = state.explicitSlots.get(alias);
+    if (!slot) {
+      const localSymbol = this.#createLocalAliasSymbol(targetSymbol, alias);
+      const stopWatch = watch(
+        () => targetSymbol.name,
+        (newName) => {
+          if (alias === undefined) {
+            localSymbol.name = newName;
+          }
+        },
+      );
+      slot = {
+        alias,
+        local: localSymbol,
+        refCount: 0,
+        stopWatch,
+      };
+      state.explicitSlots.set(alias, slot);
+    }
+
+    slot.refCount++;
+    const preferred = this.#selectPreferredExplicitSymbol(state)!;
+    this.#importedSymbols.set(targetSymbol, preferred);
+
+    let released = false;
+    const release = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+
+      const currentState = this.#importStates.get(targetSymbol);
+      if (!currentState) {
+        return;
+      }
+      const currentSlot = currentState.explicitSlots.get(alias);
+      if (!currentSlot) {
+        return;
+      }
+
+      currentSlot.refCount--;
+      if (currentSlot.refCount <= 0) {
+        currentSlot.stopWatch();
+        currentSlot.local.delete();
+        currentState.explicitSlots.delete(alias);
+      }
+
+      if (currentState.explicitSlots.size > 0) {
+        const nextPreferred =
+          this.#selectPreferredExplicitSymbol(currentState)!;
+        this.#importedSymbols.set(targetSymbol, nextPreferred);
+      } else if (
+        currentState.autoRefCount > 0 &&
+        currentState.autoPath !== undefined
+      ) {
+        this.#activateAutoImport(
+          targetSymbol,
+          currentState,
+          currentState.autoPath,
+        );
+      } else {
+        this.#importedSymbols.delete(targetSymbol);
+        this.#importStates.delete(targetSymbol);
+      }
+    };
+
+    return {
+      symbol: slot.local,
+      release,
+    };
   }
 
-  /**
-   * Release an explicit `<UseStatement refkey={...} />` binding registered via
-   * {@link RustModuleScope.addExplicitUse}. If automatic `ref()` consumers are
-   * still active, restores the import in `<UseStatements />`; otherwise tears
-   * it down completely.
-   *
-   * @internal
-   */
-  removeExplicitUse(targetSymbol: RustOutputSymbol): void {
-    const entry = this.#importEntries.get(targetSymbol);
-    if (!entry) {
-      return;
+  #selectPreferredExplicitSymbol(
+    state: TargetImportState,
+  ): RustOutputSymbol | undefined {
+    const unaliased = state.explicitSlots.get(undefined);
+    if (unaliased) {
+      return unaliased.local;
     }
-
-    if (entry.explicitRefCount > 0) {
-      entry.explicitRefCount--;
-    }
-
-    if (entry.explicitRefCount === 0 && entry.autoRefCount === 0) {
-      this.#teardownImportEntry(targetSymbol, entry);
-    } else if (entry.explicitRefCount === 0 && entry.autoRefCount > 0) {
-      entry.explicitAlias = undefined;
-      entry.record.local.name = targetSymbol.name;
-      if (entry.path !== undefined) {
-        this.#addImportRecord(entry.path, entry.record);
-      }
-    }
+    const first = state.explicitSlots.values().next();
+    return first.done ? undefined : first.value.local;
   }
 
-  #createImportEntry(
+  #createLocalAliasSymbol(
     targetSymbol: RustOutputSymbol,
-    path: string | undefined,
     alias: string | undefined,
-  ): UseImportEntry {
+  ): RustOutputSymbol {
     const targetSpaces = getModuleSpacesForSymbol(this, targetSymbol);
-    const localSymbol = createSymbol(
+    return createSymbol(
       RustOutputSymbol,
       alias ?? targetSymbol.name,
       targetSpaces,
@@ -396,33 +483,43 @@ export class RustModuleScope extends RustScopeBase {
         metadata: { [RUST_USE_IMPORT_METADATA]: true },
       },
     );
+  }
 
+  #activateAutoImport(
+    targetSymbol: RustOutputSymbol,
+    state: TargetImportState,
+    path: string,
+  ): void {
+    const localSymbol = this.#createLocalAliasSymbol(targetSymbol, undefined);
     const record: RustImportedSymbol = {
       local: localSymbol,
       target: targetSymbol,
     };
-
-    const entry: UseImportEntry = {
-      record,
-      path,
-      autoRefCount: 0,
-      explicitRefCount: 0,
-      explicitAlias: alias,
-      stopWatch: () => {},
-    };
-
-    entry.stopWatch = watch(
+    const stopWatch = watch(
       () => targetSymbol.name,
       (newName) => {
-        if (entry.explicitAlias === undefined) {
-          localSymbol.name = newName;
-        }
+        localSymbol.name = newName;
       },
     );
 
+    state.autoRecord = record;
+    state.autoPath = path;
+    state.autoStopWatch = stopWatch;
+    this.#addImportRecord(path, record);
     this.#importedSymbols.set(targetSymbol, localSymbol);
-    this.#importEntries.set(targetSymbol, entry);
-    return entry;
+  }
+
+  #deactivateAutoImport(state: TargetImportState): void {
+    if (!state.autoRecord) {
+      return;
+    }
+    state.autoStopWatch?.();
+    state.autoRecord.local.delete();
+    if (state.autoPath !== undefined) {
+      this.#removeImportRecord(state.autoPath, state.autoRecord);
+    }
+    state.autoRecord = undefined;
+    state.autoStopWatch = undefined;
   }
 
   #addImportRecord(path: string, record: RustImportedSymbol): void {
@@ -441,19 +538,6 @@ export class RustModuleScope extends RustScopeBase {
       if (symbolsForPath.size === 0) {
         this.#imports.delete(path);
       }
-    }
-  }
-
-  #teardownImportEntry(
-    targetSymbol: RustOutputSymbol,
-    entry: UseImportEntry,
-  ): void {
-    entry.stopWatch();
-    entry.record.local.delete();
-    this.#importedSymbols.delete(targetSymbol);
-    this.#importEntries.delete(targetSymbol);
-    if (entry.path !== undefined) {
-      this.#removeImportRecord(entry.path, entry.record);
     }
   }
 

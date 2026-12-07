@@ -199,6 +199,10 @@ export function CargoTomlFile(props: CargoTomlFileProps): Children {
       normalizedSrcDir && normalizedSrcDir.length > 0
         ? `${normalizedSrcDir}/`
         : "";
+    const hasLibRoot = crate?.scope.hasLibRoot ?? false;
+    const hasBinRoot = crate?.scope.hasBinRoot ?? false;
+    const emitLibTarget = hasLibRoot || (!hasBinRoot && crateType !== "bin");
+    const emitBinTarget = hasBinRoot || (!hasLibRoot && crateType === "bin");
 
     return (
       <>
@@ -209,19 +213,21 @@ export function CargoTomlFile(props: CargoTomlFileProps): Children {
           edition = ${tomlString(edition)}
         `}
         <Show when={!isStandardSrcLayout}>
-          <hbr />
-          <hbr />
-          <Show when={crateType === "bin"}>
+          <Show when={emitLibTarget}>
+            <hbr />
+            <hbr />
+            {code`
+              [lib]
+              path = ${tomlString(`${srcPrefix}lib.rs`)}
+            `}
+          </Show>
+          <Show when={emitBinTarget}>
+            <hbr />
+            <hbr />
             {code`
               [[bin]]
               name = ${tomlString(pkgName)}
               path = ${tomlString(`${srcPrefix}main.rs`)}
-            `}
-          </Show>
-          <Show when={crateType !== "bin"}>
-            {code`
-              [lib]
-              path = ${tomlString(`${srcPrefix}lib.rs`)}
             `}
           </Show>
         </Show>

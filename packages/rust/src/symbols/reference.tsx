@@ -145,10 +145,20 @@ export function ref(
       );
 
     let localSymbol: RustOutputSymbol | undefined;
+    let useModuleImportLookup = false;
     let qualifiedPrefix: string | undefined;
     const spaceKeys = getSpaceKeysForSymbol(lexicalDeclaration);
 
-    if (skipPreludeImport) {
+    const lexicalAlias = findLexicalAliasForTarget(
+      lexicalDeclaration,
+      spaceKeys,
+      currentScope,
+      currentModuleScope,
+    );
+
+    if (lexicalAlias) {
+      localSymbol = lexicalAlias;
+    } else if (skipPreludeImport) {
       if (
         isPreludeNameShadowed(
           declarationName,
@@ -223,6 +233,7 @@ export function ref(
         localSymbol = untrack(() =>
           currentModuleScope.addUse(externalCratePath, lexicalDeclaration),
         );
+        useModuleImportLookup = true;
         onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
       }
     } else if (
@@ -273,6 +284,7 @@ export function ref(
         localSymbol = untrack(() =>
           currentModuleScope.addUse(sameCratePath, lexicalDeclaration),
         );
+        useModuleImportLookup = true;
         onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
       }
     } else if (
@@ -299,10 +311,47 @@ export function ref(
         localSymbol ?? lexicalDeclaration,
         memberPath,
         qualifiedPrefix,
+        useModuleImportLookup ? currentModuleScope : undefined,
       ),
       emittedSymbol,
     ];
   });
+}
+
+function findLexicalAliasForTarget(
+  targetSymbol: RustOutputSymbol,
+  spaceKeys: readonly ("types" | "values")[],
+  currentScope: RustScopeBase,
+  currentModuleScope: RustModuleScope,
+): RustOutputSymbol | undefined {
+  let cursor: RustScopeBase | undefined = currentScope;
+  const targetDealiased = targetSymbol.dealias();
+  const seenShadowNames = new Set<string>();
+
+  while (cursor && cursor !== currentModuleScope) {
+    for (const spaceKey of spaceKeys) {
+      const space = cursor.spaceFor(spaceKey);
+      if (!space) {
+        continue;
+      }
+      for (const sym of space) {
+        const rustSym = sym as RustOutputSymbol;
+        if (
+          rustSym.aliasTarget &&
+          rustSym.dealias() === targetDealiased &&
+          !seenShadowNames.has(rustSym.name)
+        ) {
+          return rustSym;
+        }
+      }
+      for (const sym of space) {
+        seenShadowNames.add(sym.name);
+      }
+    }
+    cursor = cursor.parent as RustScopeBase | undefined;
+  }
+
+  return undefined;
 }
 
 function isShadowedInEnclosingScopes(
@@ -350,6 +399,9 @@ function isPreludeNameShadowed(
           }
         }
       }
+    }
+    if (cursor instanceof RustLexicalScope && cursor.hasExplicitUseName(name)) {
+      return true;
     }
     if (cursor === currentModuleScope) {
       break;
@@ -464,10 +516,19 @@ export const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
 
 interface SymbolNameProps {
   symbol: RustOutputSymbol;
+  importModuleScope?: RustModuleScope;
+  importTarget?: RustOutputSymbol;
 }
 
 function SymbolName(props: SymbolNameProps): Children {
-  return <>{props.symbol.name}</>;
+  return memo(() => {
+    const active =
+      props.importModuleScope && props.importTarget
+        ? (props.importModuleScope.importedSymbols.get(props.importTarget) ??
+          props.symbol)
+        : props.symbol;
+    return active.name;
+  });
 }
 
 function buildReferenceChildren(
@@ -476,6 +537,7 @@ function buildReferenceChildren(
   renderedDeclaration: RustOutputSymbol,
   memberPath: RustOutputSymbol[],
   qualifiedPreludePrefix?: string,
+  importModuleScope?: RustModuleScope,
 ): Children {
   let base: Children;
 
@@ -526,7 +588,13 @@ function buildReferenceChildren(
       );
     }
   } else {
-    base = <SymbolName symbol={renderedDeclaration} />;
+    base = (
+      <SymbolName
+        symbol={renderedDeclaration}
+        importModuleScope={importModuleScope}
+        importTarget={importModuleScope ? lexicalDeclaration : undefined}
+      />
+    );
   }
 
   const indexedMembers = memberPath.map((member, index) => ({
@@ -660,6 +728,70 @@ export function isVisibleFrom(
   }
 
   return false;
+}
+
+interface VisibilityRegion {
+  allCrates: boolean;
+  segments: string[];
+}
+
+function visibilityToRegion(
+  visibility: RustVisibility,
+  declaringModule: RustModuleScope | undefined,
+): VisibilityRegion {
+  if (visibility === "pub") {
+    return { allCrates: true, segments: [] };
+  }
+  if (visibility === "pub(crate)") {
+    return { allCrates: false, segments: [] };
+  }
+  const declSegments = getModulePathSegments(declaringModule);
+  if (visibility === undefined) {
+    return { allCrates: false, segments: declSegments };
+  }
+  if (visibility === "pub(super)") {
+    return { allCrates: false, segments: declSegments.slice(0, -1) };
+  }
+  if (visibility.startsWith("pub(in ") && visibility.endsWith(")")) {
+    const rawPath = visibility.slice("pub(in ".length, -1).trim();
+    return {
+      allCrates: false,
+      segments: parseVisibilityPathSegments(rawPath, declSegments),
+    };
+  }
+  return { allCrates: false, segments: declSegments };
+}
+
+/**
+ * Verify Rust E0365: a re-export's visibility (`reexportVisibility` in
+ * `reexportModule`) must not be wider than the target item's visibility
+ * (`targetVisibility` in `targetModule`).
+ *
+ * @internal
+ */
+export function isVisibilityAtMost(
+  reexportVisibility: RustVisibility,
+  reexportModule: RustModuleScope,
+  targetVisibility: RustVisibility,
+  targetModule: RustModuleScope | undefined,
+  sameCrate: boolean,
+): boolean {
+  if (!sameCrate) {
+    // External items are already verified `pub`, which is >= every visibility.
+    return true;
+  }
+
+  const targetRegion = visibilityToRegion(targetVisibility, targetModule);
+  if (targetRegion.allCrates) {
+    return true;
+  }
+
+  const reexportRegion = visibilityToRegion(reexportVisibility, reexportModule);
+  if (reexportRegion.allCrates) {
+    return false;
+  }
+
+  return isSameOrDescendant(reexportRegion.segments, targetRegion.segments);
 }
 
 /**

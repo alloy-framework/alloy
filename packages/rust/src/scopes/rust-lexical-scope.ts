@@ -1,4 +1,4 @@
-import type { OutputSpace } from "@alloy-js/core";
+import { shallowReactive, type OutputSpace } from "@alloy-js/core";
 
 import { RustScopeBase } from "./rust-scope.js";
 
@@ -15,6 +15,8 @@ export class RustLexicalScope extends RustScopeBase {
     "values",
   ];
 
+  #explicitUseCounts = shallowReactive<Map<string, number>>(new Map());
+
   /**
    * Type namespace for local type declarations within this block.
    */
@@ -27,5 +29,41 @@ export class RustLexicalScope extends RustScopeBase {
    */
   get values(): OutputSpace {
     return this.spaceFor("values")!;
+  }
+
+  /**
+   * Track an identifier introduced by an explicit string `<UseStatement>`
+   * nested inside this lexical block (for prelude shadowing detection).
+   *
+   * @internal
+   */
+  addExplicitUseName(name: string): void {
+    const count = this.#explicitUseCounts.get(name) ?? 0;
+    this.#explicitUseCounts.set(name, count + 1);
+  }
+
+  /**
+   * Remove one reference to an explicit string `<UseStatement>` identifier
+   * inside this lexical block.
+   *
+   * @internal
+   */
+  removeExplicitUseName(name: string): void {
+    const count = this.#explicitUseCounts.get(name) ?? 0;
+    if (count <= 1) {
+      this.#explicitUseCounts.delete(name);
+    } else {
+      this.#explicitUseCounts.set(name, count - 1);
+    }
+  }
+
+  /**
+   * Check whether an explicit string `<UseStatement>` in this block introduces
+   * `name`.
+   *
+   * @internal
+   */
+  hasExplicitUseName(name: string): boolean {
+    return (this.#explicitUseCounts.get(name) ?? 0) > 0;
   }
 }

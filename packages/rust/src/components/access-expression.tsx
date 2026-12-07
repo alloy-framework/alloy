@@ -1,6 +1,7 @@
 import {
   computed,
   createAccessExpression,
+  effect,
   emitSymbol,
   For,
   Indent,
@@ -11,9 +12,14 @@ import {
   type Refkeyable,
 } from "@alloy-js/core";
 
+import { useRustScope } from "../scopes/contexts.js";
 import { RustTraitImplScope } from "../scopes/rust-trait-impl-scope.js";
 import { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
-import { refSymbol, useImportRustSymbol } from "../symbols/reference.jsx";
+import {
+  refSymbol,
+  useImportRustSymbol,
+  validateMemberVisibility,
+} from "../symbols/reference.jsx";
 import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
 
 /**
@@ -91,6 +97,7 @@ interface RustAccessPartDescriptor {
   id: Children | undefined;
   hasId: boolean;
   baseSymbol: RustOutputSymbol | undefined;
+  memberSymbol: RustOutputSymbol | undefined;
   index: Children | undefined;
   hasIndex: boolean;
   args: readonly Children[] | undefined;
@@ -136,12 +143,30 @@ function getOwningTraitSymbol(
   return undefined;
 }
 
-interface SymbolImportEffectProps {
-  symbol: RustOutputSymbol | undefined;
+interface MemberPartEffectProps {
+  importSymbol: RustOutputSymbol | undefined;
+  memberSymbol: RustOutputSymbol | undefined;
 }
 
-function SymbolImportEffect(props: SymbolImportEffectProps): Children {
-  useImportRustSymbol(() => props.symbol);
+function MemberPartEffect(props: MemberPartEffectProps): Children {
+  const currentScope = useRustScope();
+  useImportRustSymbol(() => props.importSymbol);
+
+  if (props.memberSymbol) {
+    validateMemberVisibility(
+      props.memberSymbol,
+      props.memberSymbol.ownerSymbol,
+      currentScope,
+    );
+  }
+
+  effect(() => {
+    const member = props.memberSymbol;
+    if (member) {
+      validateMemberVisibility(member, member.ownerSymbol, currentScope);
+    }
+  });
+
   return <></>;
 }
 
@@ -259,14 +284,20 @@ const { Expression, Part, registerOuterComponent } = createAccessExpression<
         : undefined;
 
     // For non-first parts referencing a trait method, import the owning trait
-    // (never the method itself).
+    // (never the method itself). For non-first member symbols (e.g., struct
+    // fields or inherent methods), track the symbol for visibility validation.
     const importSymbol = first ? undefined : getOwningTraitSymbol(sym);
+    const memberSymbol =
+      !first && sym instanceof RustOutputSymbol && sym.isMemberSymbol
+        ? sym
+        : undefined;
 
     return {
       isFirst: first,
       id,
       hasId,
       baseSymbol,
+      memberSymbol,
       index: partProps.index,
       hasIndex,
       args: normalizedArgs,
@@ -395,7 +426,11 @@ const { Expression, Part, registerOuterComponent } = createAccessExpression<
     // Member / field / tuple index / method call part (`.name::<T>(args)`)
     const memberCore = (
       <>
-        <SymbolImportEffect symbol={part.importSymbol} />.{part.id}
+        <MemberPartEffect
+          importSymbol={part.importSymbol}
+          memberSymbol={part.memberSymbol}
+        />
+        .{part.id}
         <TurbofishArgs typeArgs={part.typeArgs} />
         <Show when={part.hasArgs}>
           <CallArgs args={part.args!} />

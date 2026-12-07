@@ -18,7 +18,9 @@ import {
   BlockScope,
   ClosureExpression,
   CrateDirectory,
+  createFieldSymbol,
   createFunctionSymbol,
+  createMethodSymbol,
   createRustNamePolicy,
   Declaration,
   Field,
@@ -28,6 +30,7 @@ import {
   ImplBlock,
   LetStatement,
   MacroCall,
+  MemberDeclaration,
   rustNameConflictResolver,
   SourceFile,
   StructDeclaration,
@@ -664,5 +667,176 @@ it("does not fall back to MacroCall children when args is explicitly empty (incl
   expect(printTree(tree, { tabWidth: 4 })).toBe(d`
     explicit_empty!()
     reactive_call!(fallback_tokens)
+  `);
+});
+
+it("enforces Rust member visibility on non-first AccessExpression.Part refkey and symbol entries", () => {
+  const userRef = refkey();
+  const publicFieldRef = refkey();
+  const privateFieldRef = refkey();
+
+  // Cross-module public field access succeeds.
+  expect(
+    <Output namePolicy={createRustNamePolicy()}>
+      <CrateDirectory name="demo" includeCargoToml={false} srcDir={null}>
+        <SourceFile path="models.rs" pub>
+          <StructDeclaration name="user" pub refkey={userRef}>
+            <List comma hardline enderPunctuation>
+              <Field name="name" type="String" pub refkey={publicFieldRef} />
+              <Field name="secret" type="String" refkey={privateFieldRef} />
+            </List>
+          </StructDeclaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <FunctionDeclaration name="read_public">
+            <AccessExpression>
+              <AccessExpression.Part id="user" />
+              <AccessExpression.Part refkey={publicFieldRef} />
+            </AccessExpression>
+          </FunctionDeclaration>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": expect.any(String),
+    "lib.rs": d`
+      pub mod models;
+
+      fn read_public() {
+          user.name
+      }
+    `,
+  });
+
+  // Cross-module private field access via refkey throws.
+  expect(() =>
+    render(
+      <Output namePolicy={createRustNamePolicy()}>
+        <CrateDirectory name="demo" includeCargoToml={false} srcDir={null}>
+          <SourceFile path="models.rs" pub>
+            <StructDeclaration name="user" pub refkey={userRef}>
+              <Field name="secret" type="String" refkey={privateFieldRef} />
+            </StructDeclaration>
+          </SourceFile>
+          <SourceFile path="lib.rs">
+            <FunctionDeclaration name="read_private">
+              <AccessExpression>
+                <AccessExpression.Part id="user" />
+                <AccessExpression.Part refkey={privateFieldRef} />
+              </AccessExpression>
+            </FunctionDeclaration>
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ),
+  ).toThrow(
+    /Cannot access private or restricted member 'secret' of 'User' from module/,
+  );
+
+  // Cross-module private field access via direct symbol throws.
+  let capturedSecretField: RustOutputSymbol | undefined;
+  function CapturePrivateField() {
+    capturedSecretField = createFieldSymbol("secret");
+    return (
+      <MemberDeclaration symbol={capturedSecretField}>
+        secret: String
+      </MemberDeclaration>
+    );
+  }
+
+  expect(() =>
+    render(
+      <Output namePolicy={createRustNamePolicy()}>
+        <CrateDirectory name="demo" includeCargoToml={false} srcDir={null}>
+          <SourceFile path="models.rs" pub>
+            <StructDeclaration name="user" pub>
+              <CapturePrivateField />
+            </StructDeclaration>
+          </SourceFile>
+          <SourceFile path="lib.rs">
+            <FunctionDeclaration name="read_private_sym">
+              <AccessExpression>
+                <AccessExpression.Part id="user" />
+                <AccessExpression.Part symbol={capturedSecretField} />
+              </AccessExpression>
+            </FunctionDeclaration>
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ),
+  ).toThrow(
+    /Cannot access private or restricted member 'secret' of 'User' from module/,
+  );
+});
+
+it("preserves self. and Self:: member qualification for AccessExpression first-part direct symbol and refkey inside ImplBlock", () => {
+  const serviceRef = refkey();
+  const helperRef = refkey();
+  const buildRef = refkey();
+  let capturedHelper: RustOutputSymbol | undefined;
+  let capturedBuild: RustOutputSymbol | undefined;
+
+  function CaptureMembers() {
+    capturedHelper = createMethodSymbol("helper", {
+      receiverType: "&self",
+      refkeys: helperRef,
+    });
+    capturedBuild = createMethodSymbol("build", {
+      refkeys: buildRef,
+    });
+    return (
+      <List>
+        <MemberDeclaration symbol={capturedHelper}>
+          fn helper(&self) {"{}"}
+        </MemberDeclaration>
+        <MemberDeclaration symbol={capturedBuild}>
+          fn build() {"{}"}
+        </MemberDeclaration>
+      </List>
+    );
+  }
+
+  const { Wrapper } = createRustTestWrapper({
+    namePolicy: createRustNamePolicy(),
+  });
+
+  expect(
+    <Wrapper>
+      <StructDeclaration name="service" refkey={serviceRef} kind="unit" />
+      <hbr />
+      <ImplBlock type={serviceRef}>
+        <List>
+          <CaptureMembers />
+          <FunctionDeclaration name="run" receiver="&self">
+            <List>
+              <AccessExpression>
+                <AccessExpression.Part symbol={capturedHelper} args />
+              </AccessExpression>
+              <AccessExpression>
+                <AccessExpression.Part refkey={helperRef} args />
+              </AccessExpression>
+              <AccessExpression>
+                <AccessExpression.Part symbol={capturedBuild} args />
+              </AccessExpression>
+              <AccessExpression>
+                <AccessExpression.Part refkey={buildRef} args />
+              </AccessExpression>
+            </List>
+          </FunctionDeclaration>
+        </List>
+      </ImplBlock>
+    </Wrapper>,
+  ).toRenderTo(d`
+    struct Service;
+    impl Service {
+        fn helper(&self) {}
+        fn build() {}
+        fn run(&self) {
+            self.helper()
+            self.helper()
+            Self::build()
+            Self::build()
+        }
+    }
   `);
 });

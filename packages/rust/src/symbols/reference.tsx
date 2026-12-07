@@ -331,12 +331,26 @@ export function useImportRustSymbol(
   });
 }
 
+function findEnclosingScope(
+  currentScope: RustScopeBase,
+  predicate: (scope: RustScopeBase) => boolean,
+): RustScopeBase | undefined {
+  let cursor: RustScopeBase | undefined = currentScope;
+  while (cursor) {
+    if (predicate(cursor)) {
+      return cursor;
+    }
+    cursor = cursor.parent as RustScopeBase | undefined;
+  }
+  return undefined;
+}
+
 /**
  * Resolve a direct {@link RustOutputSymbol} reference in the current scope,
- * registering any required `use` import (and external crate dependency) and
- * returning `[renderedChildren, resolvedSymbol]` where `renderedChildren`
- * reflects any local conflict alias (e.g., `load_2`) or shadowed prelude
- * qualification.
+ * preserving member qualification (`self.` / `Self::`) inside `impl` and trait
+ * `impl` scopes, enforcing lexical/member reachability, registering any
+ * required `use` import (and external crate dependency), and returning
+ * `[renderedChildren, resolvedSymbol]`.
  *
  * @internal
  */
@@ -358,6 +372,55 @@ export function refSymbol(
       return ["<unresolved symbol>", undefined];
     }
 
+    if (target.isMemberSymbol) {
+      const memberScope = findEnclosingScope(
+        currentScope,
+        (scope) =>
+          scope.isMemberScope && scope.ownerSymbol === target.ownerSymbol,
+      );
+      if (!memberScope) {
+        const ownerName = target.ownerSymbol?.name ?? "unknown";
+        throw new Error(
+          `Cannot reference member '${target.name}' of '${ownerName}' outside its member scope without memberRefkey().`,
+        );
+      }
+
+      return [buildReferenceChildren(memberScope, target, target, []), target];
+    }
+
+    const targetScope = target.scope as RustScopeBase | undefined;
+    if (targetScope instanceof RustTraitImplScope) {
+      const enclosingTraitImpl = findEnclosingScope(
+        currentScope,
+        (scope) => scope === targetScope,
+      );
+      if (!enclosingTraitImpl) {
+        throw new Error(
+          `Cannot reference local symbol '${target.name}' outside its enclosing lexical scope.`,
+        );
+      }
+
+      return [
+        buildReferenceChildren(enclosingTraitImpl, target, target, []),
+        target,
+      ];
+    }
+
+    if (
+      targetScope instanceof RustLexicalScope ||
+      targetScope instanceof RustGenericScope
+    ) {
+      const reachable = findEnclosingScope(
+        currentScope,
+        (scope) => scope === targetScope,
+      );
+      if (!reachable) {
+        throw new Error(
+          `Cannot reference local symbol '${target.name}' outside its enclosing lexical scope.`,
+        );
+      }
+    }
+
     const { localSymbol, qualifiedPrefix, useModuleImportLookup } =
       registerSymbolImport(
         target,
@@ -367,23 +430,17 @@ export function refSymbol(
       );
 
     const renderedSymbol = localSymbol ?? target;
-    const rendered: Children =
-      qualifiedPrefix !== undefined ? (
-        <>
-          {qualifiedPrefix}::
-          <SymbolName symbol={renderedSymbol} />
-        </>
-      ) : (
-        <SymbolName
-          symbol={renderedSymbol}
-          importModuleScope={
-            useModuleImportLookup ? currentModuleScope : undefined
-          }
-          importTarget={useModuleImportLookup ? target : undefined}
-        />
-      );
-
-    return [rendered, renderedSymbol];
+    return [
+      buildReferenceChildren(
+        undefined,
+        target,
+        renderedSymbol,
+        [],
+        qualifiedPrefix,
+        useModuleImportLookup ? currentModuleScope : undefined,
+      ),
+      renderedSymbol,
+    ];
   });
 }
 
@@ -564,6 +621,56 @@ export function validateSymbolReachable(
 }
 
 /**
+ * Validate that a member symbol (`field`, `method`, etc.) owned by
+ * `memberOwner` is visible from `refScope` under Rust visibility rules.
+ *
+ * @internal
+ */
+export function validateMemberVisibility(
+  member: RustOutputSymbol,
+  memberOwner: OutputSymbol | undefined,
+  refScope: RustScopeBase | undefined,
+): void {
+  // Enum variants and trait items inherit their enclosing type's visibility.
+  const inheritsOwnerVisibility =
+    member.symbolKind === "variant" ||
+    (memberOwner instanceof NamedTypeSymbol &&
+      memberOwner.typeKind === "trait");
+
+  if (inheritsOwnerVisibility || !(memberOwner instanceof RustOutputSymbol)) {
+    return;
+  }
+
+  const ownerScope = memberOwner.scope as RustScopeBase | undefined;
+  const ownerModule = ownerScope?.enclosingModule;
+  const ownerCrate = ownerScope?.enclosingCrate;
+  const refModule = refScope?.enclosingModule;
+  const refCrate = refScope?.enclosingCrate;
+
+  if (
+    ownerModule instanceof RustModuleScope &&
+    refModule instanceof RustModuleScope &&
+    ownerModule !== refModule
+  ) {
+    const isExternalCrate =
+      ownerCrate instanceof RustCrateScope && ownerCrate !== refCrate;
+    const visible = isVisibleFrom(
+      member.visibility,
+      ownerModule,
+      refModule,
+      !isExternalCrate,
+      ownerCrate instanceof RustCrateScope ? ownerCrate.builtin : false,
+    );
+
+    if (!visible) {
+      throw new Error(
+        `Cannot access private or restricted member '${member.name}' of '${memberOwner.name}' from module '${refModule.name}'.`,
+      );
+    }
+  }
+}
+
+/**
  * Rust member resolver enforcing member ownership, value-level receivers for
  * struct fields, and cross-module member visibility.
  *
@@ -592,43 +699,11 @@ export const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
         );
       }
 
-      // Enum variants and trait items inherit their enclosing type's visibility.
-      const inheritsOwnerVisibility =
-        member.symbolKind === "variant" ||
-        (memberOwner instanceof NamedTypeSymbol &&
-          memberOwner.typeKind === "trait");
-
-      if (!inheritsOwnerVisibility && memberOwner instanceof RustOutputSymbol) {
-        const ownerScope = memberOwner.scope as RustScopeBase | undefined;
-        const ownerModule = ownerScope?.enclosingModule;
-        const ownerCrate = ownerScope?.enclosingCrate;
-        const refScope =
-          context.referencePath[context.referencePath.length - 1];
-        const refModule = refScope?.enclosingModule;
-        const refCrate = refScope?.enclosingCrate;
-
-        if (
-          ownerModule instanceof RustModuleScope &&
-          refModule instanceof RustModuleScope &&
-          ownerModule !== refModule
-        ) {
-          const isExternalCrate =
-            ownerCrate instanceof RustCrateScope && ownerCrate !== refCrate;
-          const visible = isVisibleFrom(
-            member.visibility,
-            ownerModule,
-            refModule,
-            !isExternalCrate,
-            ownerCrate instanceof RustCrateScope ? ownerCrate.builtin : false,
-          );
-
-          if (!visible) {
-            throw new Error(
-              `Cannot access private or restricted member '${member.name}' of '${memberOwner.name}' from module '${refModule.name}'.`,
-            );
-          }
-        }
-      }
+      validateMemberVisibility(
+        member,
+        memberOwner,
+        context.referencePath[context.referencePath.length - 1],
+      );
     } else {
       if (
         !context.referencePath.some(

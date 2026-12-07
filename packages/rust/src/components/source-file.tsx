@@ -18,7 +18,6 @@ import {
 } from "@alloy-js/core";
 import { join } from "pathe";
 
-import { useCrateContext } from "../context/crate-context.jsx";
 import {
   useRustFormatOptions,
   type RustFormatOptions,
@@ -219,43 +218,33 @@ export function SourceFile(props: SourceFileProps): Children {
   const parentScope = useScope();
   const scopeParent =
     parentScope instanceof RustModuleScope ? parentScope : undefined;
-  const crateContext = useCrateContext();
   const singleFile = getSingleSegmentFileName(props.path);
 
-  let scope: RustModuleScope;
+  let staticScope: RustModuleScope | undefined;
+  let mainParentCrate: RustCrateScope | undefined;
+  let binaryScope: RustCrateScope | undefined;
 
   if (scopeParent instanceof RustCrateScope && singleFile === "lib.rs") {
     onCleanup(scopeParent.registerLibRoot());
-    scope = scopeParent;
+    staticScope = scopeParent;
   } else if (
     scopeParent instanceof RustCrateScope &&
     singleFile === "main.rs"
   ) {
     onCleanup(scopeParent.registerBinRoot());
-    // In Cargo, `main.rs` in a library crate (or alongside `lib.rs`) is a
-    // separate binary crate target that imports from the library via
-    // `use <crate_ident>::...;`. A binary-only crate (`crateType === "bin"`
-    // without `lib.rs`) uses the crate root scope directly.
-    if (crateContext?.crateType !== "bin" || scopeParent.hasLibRoot) {
-      scope = createScope(
-        RustCrateScope,
-        scopeParent.name,
-        scopeParent.version,
-        {
-          binder: scopeParent.binder,
-          binaryForCrate: scopeParent,
-        },
-      );
-    } else {
-      scope = scopeParent;
-    }
+    // In Cargo, `main.rs` is a separate binary target only when a library
+    // target (`lib.rs`) also exists in the package. Track `hasLibRoot`
+    // reactively so main-only crates with default `CrateDirectory` options
+    // share the crate root scope while paired `lib.rs` + `main.rs` crates
+    // separate targets regardless of JSX sibling order.
+    mainParentCrate = scopeParent;
   } else if (
     scopeParent &&
     !(scopeParent instanceof RustCrateScope) &&
     singleFile === "mod.rs"
   ) {
     // Share the ModuleDirectory's logical module scope directly for mod.rs
-    scope = scopeParent;
+    staticScope = scopeParent;
   } else if (
     scopeParent &&
     singleFile !== undefined &&
@@ -283,13 +272,29 @@ export function SourceFile(props: SourceFileProps): Children {
       { declaringModule: scopeParent, scope: scopeParent },
     );
     onCleanup(() => acquired.release());
-    scope = acquired.scope;
+    staticScope = acquired.scope;
   } else {
-    scope = createScope(RustModuleScope, fullPath, scopeParent, {
+    staticScope = createScope(RustModuleScope, fullPath, scopeParent, {
       binder: scopeParent?.binder,
       moduleSegments: moduleNameSegments(props.path),
     });
   }
+
+  const getMainScope = (): RustModuleScope => {
+    if (mainParentCrate!.hasLibRoot) {
+      binaryScope ??= createScope(
+        RustCrateScope,
+        mainParentCrate!.name,
+        mainParentCrate!.version,
+        {
+          binder: mainParentCrate!.binder,
+          binaryForCrate: mainParentCrate!,
+        },
+      );
+      return binaryScope;
+    }
+    return mainParentCrate!;
+  };
 
   const opts = useRustFormatOptions({
     printWidth: props.printWidth,
@@ -298,6 +303,9 @@ export function SourceFile(props: SourceFileProps): Children {
     insertFinalNewLine: props.insertFinalNewLine,
   });
 
+  const hasHeader =
+    props.headerComment !== undefined || props.header !== undefined;
+
   return (
     <CoreSourceFile
       path={props.path}
@@ -305,19 +313,45 @@ export function SourceFile(props: SourceFileProps): Children {
       reference={Reference}
       {...opts}
       header={
-        props.headerComment !== undefined || props.header !== undefined ? (
-          <SourceFileHeader
-            header={props.header}
-            headerComment={props.headerComment}
-          />
+        hasHeader ? (
+          mainParentCrate ? (
+            memo(() => (
+              <Scope value={getMainScope()}>
+                <SourceFileHeader
+                  header={props.header}
+                  headerComment={props.headerComment}
+                />
+              </Scope>
+            ))
+          ) : (
+            <Scope value={staticScope!}>
+              <SourceFileHeader
+                header={props.header}
+                headerComment={props.headerComment}
+              />
+            </Scope>
+          )
         ) : undefined
       }
     >
-      <Scope value={scope}>
-        <SourceFileBody scope={scope} doc={props.doc}>
-          {props.children}
-        </SourceFileBody>
-      </Scope>
+      {mainParentCrate ? (
+        memo(() => {
+          const activeScope = getMainScope();
+          return (
+            <Scope value={activeScope}>
+              <SourceFileBody scope={activeScope} doc={props.doc}>
+                {props.children}
+              </SourceFileBody>
+            </Scope>
+          );
+        })
+      ) : (
+        <Scope value={staticScope!}>
+          <SourceFileBody scope={staticScope!} doc={props.doc}>
+            {props.children}
+          </SourceFileBody>
+        </Scope>
+      )}
     </CoreSourceFile>
   );
 }

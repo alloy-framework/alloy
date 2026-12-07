@@ -203,11 +203,13 @@ export function UseStatement(props: UseStatementProps): Children {
       }
 
       const targetScope = lexicalDeclaration.scope as RustScopeBase | undefined;
-      const targetModule =
-        targetScope?.enclosingModule instanceof RustModuleScope
-          ? targetScope.enclosingModule
-          : undefined;
-      const targetCrate = targetScope?.enclosingCrate;
+      if (!(targetScope instanceof RustModuleScope)) {
+        throw new Error(
+          `Cannot import non-module symbol '${untrack(() => lexicalDeclaration.name)}' declared in '${targetScope?.constructor.name ?? "unknown"}' in a use statement.`,
+        );
+      }
+      const targetModule = targetScope;
+      const targetCrate = targetScope.enclosingCrate;
       const sourceCrate = currentModule?.enclosingCrate;
 
       const isExternalCrate =

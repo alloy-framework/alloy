@@ -24,6 +24,7 @@ import {
   createImplScope,
   createMethodSymbol,
   createModuleScope,
+  createParameterSymbol,
   createStructSymbol,
   createTypeParameterSymbol,
   createVariableSymbol,
@@ -460,6 +461,85 @@ it("supports pub={{ in: pathOrRefkey }} and validates ancestor modules", () => {
       </Output>,
     ).toRenderTo({});
   }).toThrow(/must name an ancestor module/i);
+
+  // Normalizes non-raw keyword modules (`crate` -> `crate_`) consistently in
+  // both `pub={{ in: refkey }}` and `pub={{ in: "crate::crate_" }}` validation & checks
+  const crateModRef = refkey();
+  const kwRefkeyItem = refkey();
+  const kwStringItem = refkey();
+
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <ModuleDirectory path="crate" pub refkey={crateModRef}>
+          <ModuleDirectory path="inner" pub>
+            <SourceFile path="items.rs" pub="super">
+              <Declaration
+                name="ViaRefkey"
+                nameKind="struct"
+                pub={{ in: crateModRef }}
+                refkey={kwRefkeyItem}
+              >
+                struct <Name />;
+              </Declaration>
+              <hbr />
+              <Declaration
+                name="ViaString"
+                nameKind="struct"
+                pub={{ in: "crate::crate_" }}
+                refkey={kwStringItem}
+              >
+                struct <Name />;
+              </Declaration>
+            </SourceFile>
+          </ModuleDirectory>
+          <SourceFile path="sibling.rs" pub>
+            type A = {kwRefkeyItem};
+            <hbr />
+            type B = {kwStringItem};
+          </SourceFile>
+        </ModuleDirectory>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "crate/inner/items.rs": d`
+      pub(in crate::crate_) struct ViaRefkey;
+      pub(in crate::crate_) struct ViaString;
+    `,
+    "crate/sibling.rs": d`
+      use crate::crate_::inner::items::{ViaRefkey, ViaString};
+
+      type A = ViaRefkey;
+      type B = ViaString;
+    `,
+  });
+
+  // Still rejects access to `pub(in crate::crate_)` from outside `crate_`
+  const crateModRef2 = refkey();
+  const outsideBlockedRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+          <ModuleDirectory path="crate" pub refkey={crateModRef2}>
+            <SourceFile path="inner.rs" pub>
+              <Declaration
+                name="Scoped"
+                nameKind="struct"
+                pub={{ in: crateModRef2 }}
+                refkey={outsideBlockedRef}
+              >
+                struct <Name />;
+              </Declaration>
+            </SourceFile>
+          </ModuleDirectory>
+          <SourceFile path="outside.rs">
+            type Leak = {outsideBlockedRef};
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ).toRenderTo({});
+  }).toThrow(/private or restricted/i);
 });
 
 it("enforces pub(crate) within the same crate and normalizes hyphenated external crate names", () => {
@@ -1400,6 +1480,41 @@ it("enforces visibility and member restrictions in refkey-driven UseStatement an
       const C: () = { let _ = Red; };
     `,
   });
+
+  // Rejects importing a function parameter with `use`
+  const paramRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <SourceFile path="lib.rs">
+          <Scope value={createFunctionScope("f")}>
+            {() => {
+              createParameterSymbol("input", { refkeys: paramRef });
+              return <UseStatement refkey={paramRef} />;
+            }}
+          </Scope>
+        </SourceFile>
+      </Output>,
+    ).toRenderTo("");
+  }).toThrow(/non-module symbol 'input'/i);
+
+  // Rejects importing a block-local item with `use`
+  const localStructRef = refkey();
+  expect(() => {
+    expect(
+      <Output>
+        <SourceFile path="lib.rs">
+          <BlockScope>
+            <Declaration name="Local" nameKind="struct" refkey={localStructRef}>
+              struct <Name />;
+            </Declaration>
+            <hbr />
+            <UseStatement refkey={localStructRef} />
+          </BlockScope>
+        </SourceFile>
+      </Output>,
+    ).toRenderTo("");
+  }).toThrow(/non-module symbol 'Local'/i);
 
   // Rejects importing inherent methods with `use`
   const userRef = refkey();

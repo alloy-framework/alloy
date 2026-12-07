@@ -11,7 +11,7 @@ import { useRustScopeIfPresent } from "../scopes/contexts.js";
 import type { RustModuleScope } from "../scopes/rust-module-scope.js";
 import type { RustScopeBase } from "../scopes/rust-scope.js";
 import {
-  getModulePathSegments,
+  getEscapedModulePathSegments,
   isSameOrDescendant,
   parseVisibilityPathSegments,
   resolveRefkeyModulePath,
@@ -112,7 +112,7 @@ function validatePubInAncestor(
   if (!declaringModule) {
     return;
   }
-  const declSegments = getModulePathSegments(declaringModule);
+  const declSegments = getEscapedModulePathSegments(declaringModule);
   const allowedSegments = parseVisibilityPathSegments(targetPath, declSegments);
   if (!isSameOrDescendant(declSegments, allowedSegments)) {
     const declPath =

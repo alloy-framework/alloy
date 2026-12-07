@@ -718,6 +718,112 @@ it("emits both [lib] and [[bin]] in Cargo.toml when lib.rs and main.rs coexist u
   });
 });
 
+it("shares the crate root scope for main-only crates with default CrateDirectory and handles main.rs before lib.rs", () => {
+  // 1. Main-only crate with default CrateDirectory (crateType omitted)
+  const helperRef = refkey();
+  expect(
+    <Output>
+      <CrateDirectory name="cli_app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="main.rs">
+          fn main() {"{"} {helperRef}(); {"}"}
+        </SourceFile>
+        <SourceFile path="helpers.rs" pub>
+          <Declaration name="run" nameKind="function" pub refkey={helperRef}>
+            fn <Name />
+            () {"{}"}
+          </Declaration>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "main.rs": d`
+      pub mod helpers;
+
+      use crate::helpers::run;
+
+      fn main() { run(); }
+    `,
+    "helpers.rs": d`
+      pub fn run() {}
+    `,
+  });
+
+  // 2. Paired main.rs mounted BEFORE lib.rs still separates targets cleanly
+  const libCoreRef = refkey();
+  expect(
+    <Output>
+      <CrateDirectory name="dual-order" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="main.rs">
+          fn main() {"{"} let _: {libCoreRef}; {"}"}
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <Declaration name="Core" nameKind="struct" pub refkey={libCoreRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "main.rs": d`
+      use dual_order::Core;
+
+      fn main() { let _: Core; }
+    `,
+    "lib.rs": d`
+      pub struct Core;
+    `,
+  });
+});
+
+it("resolves refkeys inside SourceFile header in the file's own scope", () => {
+  const localRef = refkey();
+  const otherRef = refkey();
+
+  // Standalone SourceFile with a refkey in header
+  expect(
+    <Output>
+      <SourceFile path="standalone.rs" header={code`// Defines ${localRef}`}>
+        <Declaration name="Item" nameKind="struct" pub refkey={localRef}>
+          struct <Name />;
+        </Declaration>
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    // Defines Item
+
+    pub struct Item;
+  `);
+
+  // Cross-file refkey in header registers the import on this file's scope
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <Declaration name="User" nameKind="struct" pub refkey={otherRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs" header={code`// Uses ${otherRef}`}>
+          type Alias = {otherRef};
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub struct User;
+    `,
+    "lib.rs": d`
+      // Uses User
+
+      pub mod models;
+
+      use crate::models::User;
+
+      type Alias = User;
+    `,
+  });
+});
+
 it("provides working stc wrappers, RefkeyableObject references, VisibilityPrefix, and createRustTestWrapper", () => {
   const { Wrapper, defkey } = createRustTestWrapper({
     namePolicy: createRustNamePolicy(),

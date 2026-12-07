@@ -709,8 +709,8 @@ export function isVisibleFrom(
     return true;
   }
 
-  const declSegments = getModulePathSegments(targetModule);
-  const refSegments = getModulePathSegments(currentModule);
+  const declSegments = getEscapedModulePathSegments(targetModule);
+  const refSegments = getEscapedModulePathSegments(currentModule);
 
   if (visibility === undefined) {
     return isSameOrDescendant(refSegments, declSegments);
@@ -745,7 +745,7 @@ function visibilityToRegion(
   if (visibility === "pub(crate)") {
     return { allCrates: false, segments: [] };
   }
-  const declSegments = getModulePathSegments(declaringModule);
+  const declSegments = getEscapedModulePathSegments(declaringModule);
   if (visibility === undefined) {
     return { allCrates: false, segments: declSegments };
   }
@@ -795,8 +795,8 @@ export function isVisibilityAtMost(
 }
 
 /**
- * Parse a `pub(in <path>)` target path into crate-relative unescaped module
- * segments relative to `declSegments`.
+ * Parse a `pub(in <path>)` target path into crate-relative escaped Rust module
+ * identifier segments relative to `declSegments`.
  *
  * @internal
  */
@@ -804,8 +804,7 @@ export function parseVisibilityPathSegments(
   rawPath: string,
   declSegments: readonly string[],
 ): string[] {
-  const unescape = (segment: string) =>
-    segment.startsWith("r#") ? segment.slice(2) : segment;
+  const normalize = (segment: string) => escapeRustIdentifier(segment);
 
   if (rawPath === "crate") {
     return [];
@@ -815,7 +814,7 @@ export function parseVisibilityPathSegments(
       .slice("crate::".length)
       .split("::")
       .filter((segment) => segment.length > 0)
-      .map(unescape);
+      .map(normalize);
   }
   if (rawPath === "self") {
     return [...declSegments];
@@ -827,14 +826,11 @@ export function parseVisibilityPathSegments(
         .slice("self::".length)
         .split("::")
         .filter((segment) => segment.length > 0)
-        .map(unescape),
+        .map(normalize),
     ];
   }
   if (rawPath === "super" || rawPath.startsWith("super::")) {
-    const parts = rawPath
-      .split("::")
-      .filter((segment) => segment.length > 0)
-      .map(unescape);
+    const parts = rawPath.split("::").filter((segment) => segment.length > 0);
     let superCount = 0;
     while (superCount < parts.length && parts[superCount] === "super") {
       superCount++;
@@ -843,12 +839,12 @@ export function parseVisibilityPathSegments(
       0,
       Math.max(0, declSegments.length - superCount),
     );
-    return [...base, ...parts.slice(superCount)];
+    return [...base, ...parts.slice(superCount).map(normalize)];
   }
   return rawPath
     .split("::")
     .filter((segment) => segment.length > 0)
-    .map(unescape);
+    .map(normalize);
 }
 
 /**
@@ -909,6 +905,21 @@ export function getModulePathSegments(
 }
 
 /**
+ * Return the full crate-relative escaped Rust module identifier segments for a
+ * Rust scope by walking its ancestor `RustModuleScope` chain up to the
+ * enclosing crate.
+ *
+ * @internal
+ */
+export function getEscapedModulePathSegments(
+  scope: RustScopeBase | undefined,
+): string[] {
+  return getModulePathSegments(scope).map((segment) =>
+    escapeRustIdentifier(segment),
+  );
+}
+
+/**
  * Build a full escaped Rust module path (`prefix::a::r#type`) from `scope`'s
  * complete crate-relative module ancestor chain.
  *
@@ -918,9 +929,7 @@ export function buildModulePath(
   prefix: string,
   scope: RustScopeBase | undefined,
 ): string {
-  const segments = getModulePathSegments(scope).map((segment) =>
-    escapeRustIdentifier(segment),
-  );
+  const segments = getEscapedModulePathSegments(scope);
   return [prefix, ...segments].join("::");
 }
 

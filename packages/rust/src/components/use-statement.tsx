@@ -353,6 +353,13 @@ export function UseStatement(props: UseStatementProps): Children {
             reexportSym.delete();
             throw error;
           }
+          const releaseExplicitUse = untrack(() =>
+            currentModule.registerExplicitUseSymbol(
+              finalSym,
+              props.alias,
+              reexportSym,
+            ),
+          );
           const stopNameWatch = watch(
             () => finalSym.name,
             (newName) => {
@@ -363,6 +370,7 @@ export function UseStatement(props: UseStatementProps): Children {
           );
           onCleanup(() => {
             stopNameWatch();
+            releaseExplicitUse();
             reexportSym.delete();
           });
           localBindingSym = reexportSym;

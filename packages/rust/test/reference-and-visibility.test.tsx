@@ -1615,6 +1615,40 @@ it("reactively aliases conflicting pub use, deduplicates private UseStatement, a
     `,
   });
 
+  // 2b. Public `<UseStatement pub refkey={userRef} />` also deduplicates with `{userRef}` in the same module
+  const reexportedUserRef = refkey();
+  expect(
+    <Output nameConflictResolver={rustNameConflictResolver}>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="models.rs" pub>
+          <Declaration
+            name="User"
+            nameKind="struct"
+            pub
+            refkey={reexportedUserRef}
+          >
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <UseStatement pub refkey={reexportedUserRef} />
+          <hbr />
+          type Alias = {reexportedUserRef};
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "models.rs": d`
+      pub struct User;
+    `,
+    "lib.rs": d`
+      pub mod models;
+
+      pub use crate::models::User;
+      type Alias = User;
+    `,
+  });
+
   // 3. Name-based `memberRefkey(reexportRef, "Red")` and `memberRefkey(reexportUserRef, "new")`
   const colorRef = refkey();
   const reexportColorRef = refkey();

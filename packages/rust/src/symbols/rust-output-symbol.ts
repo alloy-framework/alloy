@@ -36,6 +36,7 @@ export type RustSymbolKind =
   | "const"
   | "static"
   | "module"
+  | "macro"
   | "field"
   | "variant"
   | "method"
@@ -85,11 +86,7 @@ export interface RustOutputSymbolOptions extends OutputSymbolOptions {
  * Base symbol class for all Rust declarations, members, and local import aliases.
  */
 export class RustOutputSymbol extends OutputSymbol {
-  public static readonly memberSpaces: readonly string[] = [
-    "fields",
-    "members",
-    "associated-types",
-  ];
+  public static readonly memberSpaces: readonly string[] = [];
 
   #visibility: RustVisibility;
   /**
@@ -217,30 +214,6 @@ export class RustOutputSymbol extends OutputSymbol {
     this.#isUnsafe = options.isUnsafe ?? false;
     this.#isConst = options.isConst ?? false;
     this.#isLocalImport = options.isLocalImport ?? false;
-  }
-
-  /**
-   * Member space holding struct fields owned by this symbol. Separated from
-   * `members` so Rust structs can define a field and getter method with the
-   * same name without colliding.
-   */
-  get fields(): OutputSpace {
-    return this.memberSpaceFor("fields")!;
-  }
-
-  /**
-   * Member space holding enum variants, methods, associated functions, and
-   * associated constants owned by this symbol.
-   */
-  get members(): OutputSpace {
-    return this.memberSpaceFor("members")!;
-  }
-
-  /**
-   * Member space holding associated types declared in a trait or `impl` block.
-   */
-  get associatedTypes(): OutputSpace {
-    return this.memberSpaceFor("associated-types")!;
   }
 
   /**

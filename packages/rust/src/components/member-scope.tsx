@@ -2,7 +2,7 @@ import { MemberScope as CoreMemberScope, type Children } from "@alloy-js/core";
 
 import { createMemberScope } from "../scopes/factories.js";
 import { RustMemberScope } from "../scopes/rust-member-scope.js";
-import type { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
+import type { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
 
 /**
  * Props for {@link MemberScope} when supplying an existing {@link RustMemberScope}.
@@ -25,9 +25,9 @@ export interface MemberScopePropsWithValue {
  */
 export interface MemberScopePropsWithOwner {
   /**
-   * The owning Rust symbol whose member spaces back this member scope.
+   * The owning {@link NamedTypeSymbol} whose member spaces back this member scope.
    */
-  ownerSymbol: RustOutputSymbol;
+  ownerSymbol: NamedTypeSymbol;
 
   /**
    * Optional custom name for the created member scope.
@@ -54,13 +54,14 @@ export type MemberScopeProps =
 
 /**
  * Provides a Rust member scope for declaring and resolving members (fields,
- * enum variants, methods, and associated items) of an owning symbol.
+ * enum variants, methods, and associated items) of an owning
+ * {@link NamedTypeSymbol}.
  *
  * @example
  * ```tsx
  * <MemberScope ownerSymbol={structSym}>
  *   <MemberDeclaration name="name" pub>
- *     <Name />: String,
+ *     <MemberName />: String,
  *   </MemberDeclaration>
  * </MemberScope>
  * ```

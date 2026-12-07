@@ -1,3 +1,4 @@
+export { MemberName, Name } from "@alloy-js/core";
 export * from "./block-scope.jsx";
 export * from "./cargo-toml-file.jsx";
 export * from "./crate-directory.jsx";
@@ -7,7 +8,6 @@ export * from "./member-declaration.jsx";
 export * from "./member-scope.jsx";
 export * from "./mod-declarations.jsx";
 export * from "./module-directory.jsx";
-export * from "./name.jsx";
 export * from "./reference.jsx";
 export * from "./source-file.jsx";
 export * from "./use-statement.jsx";

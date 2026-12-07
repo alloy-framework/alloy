@@ -1,47 +1,58 @@
-import {
-  shallowReactive,
-  type Children,
-  type OutputScopeOptions,
-  type OutputSpace,
-} from "@alloy-js/core";
+import { shallowReactive, type OutputScopeOptions } from "@alloy-js/core";
 
-import type { RustVisibilityProps } from "../components/visibility.jsx";
-import { RustScopeBase } from "./rust-scope.js";
+import {
+  RustModuleScope,
+  type RustChildModuleDeclaration,
+} from "./rust-module-scope.js";
+
+export type { RustChildModuleDeclaration };
 
 /**
  * Detailed dependency specification for `Cargo.toml`.
  */
 export interface CrateDependencyDetails {
   /**
-   * Semver version requirement (e.g., `"1.0"`).
+   * Semver version requirement (e.g., `"1.0"`). Optional when `path` or
+   * `workspace` is specified.
    */
-  version: string;
+  version?: string;
 
   /**
    * Optional list of Cargo features to enable for this dependency.
    */
   features?: string[];
+
+  /**
+   * Whether to enable the dependency's default features (`default-features`).
+   */
+  defaultFeatures?: boolean;
+
+  /**
+   * Whether the dependency is optional (`optional = true`).
+   */
+  optional?: boolean;
+
+  /**
+   * Local filesystem path for a path dependency (`path = "..."`).
+   */
+  path?: string;
+
+  /**
+   * Whether to inherit the dependency specification from the Cargo workspace
+   * (`workspace = true`).
+   */
+  workspace?: boolean;
+
+  /**
+   * Renamed Cargo package name (`package = "..."`).
+   */
+  package?: string;
 }
 
 /**
  * Cargo dependency entry: either a version string or a detailed specification.
  */
 export type CrateDependency = string | CrateDependencyDetails;
-
-/**
- * Metadata for a child module (`mod foo;`) registered under a crate or module scope.
- */
-export interface RustChildModuleDeclaration extends RustVisibilityProps {
-  /**
-   * Module identifier name (without `.rs`).
-   */
-  name: string;
-
-  /**
-   * Optional attributes (e.g., `#[cfg(test)]`) rendered above the `mod` item.
-   */
-  attributes?: Children[];
-}
 
 /**
  * Options for constructing a {@link RustCrateScope}.
@@ -54,29 +65,111 @@ export interface RustCrateScopeOptions extends OutputScopeOptions {
   builtin?: boolean;
 }
 
-/**
- * Root scope for a Rust crate. Tracks top-level `types` and `values`
- * declaration spaces, child module declarations, and crate dependencies.
- */
-export class RustCrateScope extends RustScopeBase {
-  public static readonly declarationSpaces: readonly string[] = [
-    "types",
-    "values",
-  ];
+function toDependencyDetails(dep: CrateDependency): CrateDependencyDetails {
+  return typeof dep === "string" ? { version: dep } : dep;
+}
 
+function hasExtraDetails(details: CrateDependencyDetails): boolean {
+  return (
+    (details.features !== undefined && details.features.length > 0) ||
+    details.defaultFeatures !== undefined ||
+    details.optional !== undefined ||
+    details.path !== undefined ||
+    details.workspace !== undefined ||
+    details.package !== undefined
+  );
+}
+
+/**
+ * Merge two {@link CrateDependency} entries for the same crate, combining
+ * `features` arrays and preserving the more specific version and metadata
+ * fields.
+ */
+export function mergeCrateDependencies(
+  base: CrateDependency,
+  incoming: CrateDependency,
+): CrateDependency {
+  const left = toDependencyDetails(base);
+  const right = toDependencyDetails(incoming);
+
+  const version =
+    right.version !== undefined && right.version !== "*"
+      ? right.version
+      : (left.version ?? right.version);
+
+  const featureSet = new Set<string>([
+    ...(left.features ?? []),
+    ...(right.features ?? []),
+  ]);
+  const features =
+    featureSet.size > 0
+      ? [...featureSet].sort((a, b) => a.localeCompare(b))
+      : undefined;
+
+  const merged: CrateDependencyDetails = {
+    ...(version !== undefined ? { version } : {}),
+    ...(features !== undefined ? { features } : {}),
+    ...(right.defaultFeatures !== undefined
+      ? { defaultFeatures: right.defaultFeatures }
+      : left.defaultFeatures !== undefined
+        ? { defaultFeatures: left.defaultFeatures }
+        : {}),
+    ...(right.optional !== undefined
+      ? { optional: right.optional }
+      : left.optional !== undefined
+        ? { optional: left.optional }
+        : {}),
+    ...(right.path !== undefined
+      ? { path: right.path }
+      : left.path !== undefined
+        ? { path: left.path }
+        : {}),
+    ...(right.workspace !== undefined
+      ? { workspace: right.workspace }
+      : left.workspace !== undefined
+        ? { workspace: left.workspace }
+        : {}),
+    ...(right.package !== undefined
+      ? { package: right.package }
+      : left.package !== undefined
+        ? { package: left.package }
+        : {}),
+  };
+
+  if (
+    !hasExtraDetails(merged) &&
+    typeof base === "string" &&
+    typeof incoming === "string" &&
+    merged.version !== undefined
+  ) {
+    return merged.version;
+  }
+
+  return merged;
+}
+
+/**
+ * Root scope for a Rust crate. Extends {@link RustModuleScope} because the
+ * crate root (`lib.rs` / `main.rs`) IS the crate's root module (`crate`),
+ * sharing `types`, `values`, `imports`, and `childModules`, while also tracking
+ * crate version, builtin status, and refcounted external crate dependencies.
+ */
+export class RustCrateScope extends RustModuleScope {
   #version: string | undefined;
   #builtin: boolean;
-  #childModules = shallowReactive<Map<string, RustChildModuleDeclaration>>(
-    new Map(),
-  );
   #dependencies = shallowReactive<Map<string, CrateDependency>>(new Map());
+  #dependencyEntries = new Map<string, CrateDependency[]>();
 
   constructor(
     name: string,
     version?: string,
     options: RustCrateScopeOptions = {},
   ) {
-    super(name, undefined, options);
+    super(name, undefined, {
+      ...options,
+      moduleSegments: [],
+      visibility: "pub",
+    });
     this.#version = version;
     this.#builtin = options.builtin ?? false;
   }
@@ -100,28 +193,6 @@ export class RustCrateScope extends RustScopeBase {
   }
 
   /**
-   * Child modules registered under this crate root (rendered in `lib.rs`/`main.rs`).
-   */
-  get childModules(): Map<string, RustChildModuleDeclaration> {
-    return this.#childModules;
-  }
-
-  /**
-   * Register a child module declaration if not already present.
-   */
-  addChildModule(
-    declaration: RustChildModuleDeclaration,
-  ): RustChildModuleDeclaration {
-    const existing = this.#childModules.get(declaration.name);
-    if (existing) {
-      return existing;
-    }
-
-    this.#childModules.set(declaration.name, declaration);
-    return declaration;
-  }
-
-  /**
    * External crate dependencies referenced by modules in this crate.
    */
   get dependencies(): Map<string, CrateDependency> {
@@ -129,29 +200,62 @@ export class RustCrateScope extends RustScopeBase {
   }
 
   /**
-   * Record an external crate dependency if not already present.
+   * Record an external crate dependency, merging features and metadata when
+   * called multiple times for the same crate. Each call increments the
+   * dependency's reference list so {@link RustCrateScope.removeDependency} can
+   * cleanly release conditional references on unmount.
    */
   addDependency(name: string, dependency: CrateDependency): CrateDependency {
-    const existing = this.#dependencies.get(name);
-    if (existing) {
-      return existing;
+    let entries = this.#dependencyEntries.get(name);
+    if (!entries) {
+      entries = [];
+      this.#dependencyEntries.set(name, entries);
+    }
+    entries.push(dependency);
+    return this.#recomputeDependency(name, entries)!;
+  }
+
+  /**
+   * Remove one previously added dependency entry for `name`. When no entries
+   * remain, deletes `name` from {@link RustCrateScope.dependencies}.
+   */
+  removeDependency(name: string, dependency?: CrateDependency): void {
+    const entries = this.#dependencyEntries.get(name);
+    if (!entries || entries.length === 0) {
+      return;
     }
 
-    this.#dependencies.set(name, dependency);
-    return dependency;
+    if (dependency !== undefined) {
+      const idx = entries.indexOf(dependency);
+      if (idx >= 0) {
+        entries.splice(idx, 1);
+      } else {
+        entries.pop();
+      }
+    } else {
+      entries.pop();
+    }
+
+    if (entries.length === 0) {
+      this.#dependencyEntries.delete(name);
+      this.#dependencies.delete(name);
+    } else {
+      this.#recomputeDependency(name, entries);
+    }
   }
 
-  /**
-   * Type namespace (`struct`, `enum`, `trait`, `type`, `mod`).
-   */
-  get types(): OutputSpace {
-    return this.spaceFor("types")!;
-  }
-
-  /**
-   * Value namespace (`fn`, `const`, `static`).
-   */
-  get values(): OutputSpace {
-    return this.spaceFor("values")!;
+  #recomputeDependency(
+    name: string,
+    entries: CrateDependency[],
+  ): CrateDependency | undefined {
+    if (entries.length === 0) {
+      return undefined;
+    }
+    let merged = entries[0];
+    for (let i = 1; i < entries.length; i++) {
+      merged = mergeCrateDependencies(merged, entries[i]);
+    }
+    this.#dependencies.set(name, merged);
+    return merged;
   }
 }

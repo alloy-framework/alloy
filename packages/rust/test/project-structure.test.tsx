@@ -1,15 +1,27 @@
-import { Block, code, Output, REFKEYABLE, refkey } from "@alloy-js/core";
+import {
+  Block,
+  code,
+  Output,
+  printTree,
+  ref,
+  REFKEYABLE,
+  refkey,
+  renderTree,
+  Show,
+} from "@alloy-js/core";
 import { d } from "@alloy-js/core/testing";
 import { expect, it } from "vitest";
 
 import * as stc from "../src/components/stc/index.js";
 import {
   BlockScope,
+  CargoTomlFile,
   CrateDirectory,
   createRustNamePolicy,
   createStructSymbol,
   Declaration,
   MemberDeclaration,
+  MemberName,
   MemberScope,
   ModuleDirectory,
   Name,
@@ -21,12 +33,17 @@ import {
 } from "../src/index.js";
 import { createRustTestWrapper } from "../testing/index.js";
 
-it("renders CrateDirectory with configurable path, srcDir, opt-in Cargo.toml, and auto-tracked dependencies", () => {
+it("defaults CrateDirectory to standard src/ layout with Cargo.toml (omitting redundant target sections) and merges dependency features", () => {
   const extTypeRef = refkey();
 
   expect(
     <Output>
-      <CrateDirectory name="serde" version="1.0" path="vendor/serde">
+      <CrateDirectory
+        name="my-serde"
+        version="1.0"
+        path="vendor/my-serde"
+        includeCargoToml={false}
+      >
         <SourceFile path="lib.rs">
           <Declaration
             name="Serialize"
@@ -41,16 +58,25 @@ it("renders CrateDirectory with configurable path, srcDir, opt-in Cargo.toml, an
       <CrateDirectory
         name="my_app"
         path="my_app"
-        srcDir="src"
         version="0.2.0"
         edition="2024"
         crateType="bin"
-        includeCargoToml
         dependencies={{
-          tokio: { version: "1", features: ["macros", "rt"] },
+          "my-serde": { version: "1.0", features: ["derive"] },
+          tokio: {
+            version: "1",
+            defaultFeatures: false,
+            features: ["macros", "rt"],
+          },
+          local_util: { path: "../local_util", optional: true },
+          shared: { workspace: true },
         }}
       >
-        <SourceFile path="main.rs" headerComment="Generated file">
+        <SourceFile
+          path="main.rs"
+          headerComment="Generated file"
+          doc={"Application entrypoint.\nRuns the service."}
+        >
           type Ser = dyn {extTypeRef};
         </SourceFile>
         <SourceFile path="helpers.rs" pub attributes={[code`#[cfg(test)]`]}>
@@ -59,7 +85,7 @@ it("renders CrateDirectory with configurable path, srcDir, opt-in Cargo.toml, an
       </CrateDirectory>
     </Output>,
   ).toRenderTo({
-    "vendor/serde/lib.rs": d`
+    "vendor/my-serde/src/lib.rs": d`
       pub trait Serialize {}
     `,
     "my_app/Cargo.toml": d`
@@ -68,21 +94,22 @@ it("renders CrateDirectory with configurable path, srcDir, opt-in Cargo.toml, an
       version = "0.2.0"
       edition = "2024"
 
-      [[bin]]
-      name = "my_app"
-      path = "src/main.rs"
-
       [dependencies]
-      serde = "1.0"
-      tokio = { version = "1", features = ["macros", "rt"] }
+      local_util = { path = "../local_util", optional = true }
+      my-serde = { version = "1.0", features = ["derive"] }
+      shared = { workspace = true }
+      tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
     `,
     "my_app/src/main.rs": d`
       // Generated file
 
+      //! Application entrypoint.
+      //! Runs the service.
+
       #[cfg(test)]
       pub mod helpers;
 
-      use serde::Serialize;
+      use my_serde::Serialize;
 
       type Ser = dyn Serialize;
     `,
@@ -92,18 +119,147 @@ it("renders CrateDirectory with configurable path, srcDir, opt-in Cargo.toml, an
   });
 });
 
-it("omits Cargo.toml when includeCargoToml is not set", () => {
+it("supports flat layout (srcDir={null}), opting out of Cargo.toml, and standalone CargoTomlFile inheriting CrateContext", () => {
   expect(
     <Output>
-      <CrateDirectory name="minimal">
+      <CrateDirectory
+        name="flat_lib"
+        path="flat_lib"
+        srcDir={null}
+        version="0.3.0"
+        includeCargoToml={false}
+      >
+        <SourceFile path="lib.rs">pub fn ok() {"{}"}</SourceFile>
+        <CargoTomlFile />
+      </CrateDirectory>
+      <CrateDirectory
+        name="minimal"
+        path="minimal"
+        srcDir={null}
+        includeCargoToml={false}
+      >
         <SourceFile path="lib.rs">pub fn ok() {"{}"}</SourceFile>
       </CrateDirectory>
     </Output>,
   ).toRenderTo({
-    "lib.rs": d`
+    "flat_lib/lib.rs": d`
+      pub fn ok() {}
+    `,
+    "flat_lib/Cargo.toml": d`
+      [package]
+      name = "flat_lib"
+      version = "0.3.0"
+      edition = "2021"
+
+      [lib]
+      path = "lib.rs"
+    `,
+    "minimal/lib.rs": d`
       pub fn ok() {}
     `,
   });
+});
+
+it("supports Rust 2018+ paired api.rs + api/ module layout as a single logical module", () => {
+  const apiRootRef = refkey();
+  const clientRef = refkey();
+
+  expect(
+    <Output>
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
+        <SourceFile path="lib.rs">
+          type A = {apiRootRef};
+          <hbr />
+          type C = {clientRef};
+        </SourceFile>
+        <SourceFile path="api.rs" pub>
+          <Declaration name="ApiRoot" nameKind="struct" pub refkey={apiRootRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+        <ModuleDirectory path="api">
+          <SourceFile path="client.rs" pub>
+            <Declaration name="Client" nameKind="struct" pub refkey={clientRef}>
+              struct <Name />({apiRootRef});
+            </Declaration>
+          </SourceFile>
+        </ModuleDirectory>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "lib.rs": d`
+      pub mod api;
+
+      use crate::api::ApiRoot;
+      use crate::api::client::Client;
+
+      type A = ApiRoot;
+      type C = Client;
+    `,
+    "api.rs": d`
+      pub mod client;
+
+      pub struct ApiRoot;
+    `,
+    "api/client.rs": d`
+      use crate::api::ApiRoot;
+
+      pub struct Client(ApiRoot);
+    `,
+  });
+});
+
+it("cleans up mod declarations, module symbols, and Cargo dependencies when conditional files/modules unmount", () => {
+  const showFile = ref(true);
+  const showDir = ref(true);
+  const showExtRef = ref(true);
+  const extRef = refkey();
+
+  const tree = renderTree(
+    <Output>
+      <CrateDirectory
+        name="ext_dep"
+        version="1.2"
+        path="vendor/ext_dep"
+        includeCargoToml={false}
+      >
+        <SourceFile path="lib.rs">
+          <Declaration name="Ext" nameKind="struct" pub refkey={extRef}>
+            struct <Name />;
+          </Declaration>
+        </SourceFile>
+      </CrateDirectory>
+      <CrateDirectory name="app" path="app" srcDir={null}>
+        <SourceFile path="lib.rs">
+          <Show when={showExtRef.value}>type E = {extRef};</Show>
+        </SourceFile>
+        <Show when={showFile.value}>
+          <SourceFile path="extra.rs" pub>
+            pub struct Extra;
+          </SourceFile>
+        </Show>
+        <Show when={showDir.value}>
+          <ModuleDirectory path="sub" pub>
+            <SourceFile path="mod.rs" />
+          </ModuleDirectory>
+        </Show>
+      </CrateDirectory>
+    </Output>,
+  );
+
+  const initial = printTree(tree);
+  expect(initial).toContain("pub mod extra;");
+  expect(initial).toContain("pub mod sub;");
+  expect(initial).toContain('ext_dep = "1.2"');
+
+  showFile.value = false;
+  showDir.value = false;
+  showExtRef.value = false;
+
+  const afterUnmount = printTree(tree);
+  expect(afterUnmount).not.toContain("pub mod extra;");
+  expect(afterUnmount).not.toContain("pub mod sub;");
+  expect(afterUnmount).not.toContain("ext_dep =");
 });
 
 it("defaults SourceFile to 4-space Rust indentation and respects RustFormatOptions", () => {
@@ -132,15 +288,21 @@ it("defaults SourceFile to 4-space Rust indentation and respects RustFormatOptio
   });
 });
 
-it("groups UseStatements (std, external, crate) and supports pub use and aliasing", () => {
+it("supports refkey-driven pub use re-exports and groups UseStatements (std, external, crate)", () => {
   const stdRef = refkey();
   const extRef = refkey();
-  const crateRef = refkey();
+  const innerRef = refkey();
+  const reexportRef = refkey();
 
   expect(
     <Output>
-      <CrateDirectory name="std" path="std_stub">
-        <ModuleDirectory path="collections">
+      <CrateDirectory
+        name="std"
+        path="std_stub"
+        srcDir={null}
+        includeCargoToml={false}
+      >
+        <ModuleDirectory path="collections" pub>
           <SourceFile path="mod.rs">
             <Declaration name="HashMap" nameKind="struct" pub refkey={stdRef}>
               struct <Name />;
@@ -148,32 +310,45 @@ it("groups UseStatements (std, external, crate) and supports pub use and aliasin
           </SourceFile>
         </ModuleDirectory>
       </CrateDirectory>
-      <CrateDirectory name="serde" path="serde_stub">
+      <CrateDirectory
+        name="serde"
+        path="serde_stub"
+        srcDir={null}
+        includeCargoToml={false}
+      >
         <SourceFile path="lib.rs">
           <Declaration name="Deserialize" nameKind="trait" pub refkey={extRef}>
             trait <Name /> {"{}"}
           </Declaration>
         </SourceFile>
       </CrateDirectory>
-      <CrateDirectory name="app" path="app">
-        <SourceFile path="models.rs" pub>
-          <Declaration name="User" nameKind="struct" pub refkey={crateRef}>
-            struct <Name />;
-          </Declaration>
-        </SourceFile>
+      <CrateDirectory
+        name="app"
+        path="app"
+        srcDir={null}
+        includeCargoToml={false}
+      >
+        <ModuleDirectory path="api" pub>
+          <SourceFile path="internal.rs">
+            <Declaration name="User" nameKind="struct" pub refkey={innerRef}>
+              struct <Name />;
+            </Declaration>
+          </SourceFile>
+          <SourceFile path="mod.rs">
+            <UseStatement
+              pub
+              refkey={innerRef}
+              alias="AppUser"
+              reexportRefkey={reexportRef}
+            />
+          </SourceFile>
+        </ModuleDirectory>
         <SourceFile path="lib.rs">
-          <UseStatement
-            path="crate::models"
-            symbol="User"
-            alias="AppUser"
-            pub
-          />
-          <hbr />
           type M = {stdRef};
           <hbr />
           type D = dyn {extRef};
           <hbr />
-          type U = {crateRef};
+          type U = {reexportRef};
         </SourceFile>
       </CrateDirectory>
     </Output>,
@@ -184,27 +359,31 @@ it("groups UseStatements (std, external, crate) and supports pub use and aliasin
     "serde_stub/lib.rs": d`
       pub trait Deserialize {}
     `,
-    "app/models.rs": d`
+    "app/api/internal.rs": d`
       pub struct User;
     `,
+    "app/api/mod.rs": d`
+      mod internal;
+
+      pub use crate::api::internal::User as AppUser;
+    `,
     "app/lib.rs": d`
-      pub mod models;
+      pub mod api;
 
       use std::collections::HashMap;
 
       use serde::Deserialize;
 
-      use crate::models::User;
+      use crate::api::AppUser;
 
-      pub use crate::models::User as AppUser;
       type M = HashMap;
       type D = dyn Deserialize;
-      type U = User;
+      type U = AppUser;
     `,
   });
 });
 
-it("resolves <Name /> accurately across nested Declaration and MemberDeclaration contexts", () => {
+it("aligns <Name /> and <MemberName /> with @alloy-js/core across nested Declaration and MemberDeclaration", () => {
   function NestedDemo() {
     const structSym = createStructSymbol("Outer", { pub: true });
     return (
@@ -213,10 +392,10 @@ it("resolves <Name /> accurately across nested Declaration and MemberDeclaration
         <Block>
           <MemberScope ownerSymbol={structSym}>
             <MemberDeclaration name="field" nameKind="field" pub>
-              <Name />: fn(){" "}
+              <MemberName />: fn(){" "}
               <BlockScope>
                 <Declaration name="inner_var" nameKind="variable">
-                  let <Name /> = 1;
+                  let <Name /> = 1; // inside <MemberName />
                 </Declaration>
               </BlockScope>
               ,
@@ -236,7 +415,7 @@ it("resolves <Name /> accurately across nested Declaration and MemberDeclaration
   ).toRenderTo(d`
     pub struct Outer {
         pub field: fn() {
-            let inner_var = 1;
+            let inner_var = 1; // inside field
         },
     }
   `);
@@ -251,7 +430,7 @@ it("wraps grouped UseStatements with rustfmt indentation and trailing comma unde
 
   expect(
     <Output>
-      <CrateDirectory name="app">
+      <CrateDirectory name="app" srcDir={null} includeCargoToml={false}>
         <SourceFile path="models.rs" pub>
           <Declaration name="Alpha" nameKind="struct" pub refkey={aRef}>
             struct <Name />;

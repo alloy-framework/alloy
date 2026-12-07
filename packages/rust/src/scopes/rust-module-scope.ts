@@ -1,20 +1,43 @@
 import {
+  createScope,
   createSymbol,
   shallowReactive,
+  track,
+  TrackOpTypes,
+  trigger,
+  TriggerOpTypes,
   watch,
+  type Children,
   type OutputScopeOptions,
   type OutputSpace,
+  type Refkey,
 } from "@alloy-js/core";
 
+import type { RustVisibilityProps } from "../components/visibility.jsx";
+import { RUST_USE_IMPORT_METADATA } from "../name-conflict-resolver.js";
+import { escapeRustIdentifier } from "../name-policy.js";
 import {
   RustOutputSymbol,
   type RustSymbolKind,
+  type RustVisibility,
 } from "../symbols/rust-output-symbol.js";
-import type {
-  RustChildModuleDeclaration,
-  RustCrateScope,
-} from "./rust-crate-scope.js";
 import { RustScopeBase } from "./rust-scope.js";
+
+/**
+ * Metadata for a child module (`mod foo;`) registered under a crate or module
+ * scope.
+ */
+export interface RustChildModuleDeclaration extends RustVisibilityProps {
+  /**
+   * Raw module name (without `.rs` extension). Escaped when rendered in `mod`.
+   */
+  name: string;
+
+  /**
+   * Optional attributes (e.g., `#[cfg(test)]`) rendered above the `mod` item.
+   */
+  attributes?: Children[];
+}
 
 /**
  * Metadata for a child module declared within a {@link RustModuleScope}.
@@ -45,6 +68,49 @@ interface UseImportEntry {
   stopWatch: () => void;
 }
 
+interface ChildModuleRegistration {
+  pub?: RustVisibilityProps["pub"];
+  attributes?: Children[];
+  refkeys: Refkey[];
+}
+
+interface ChildModuleState {
+  rawName: string;
+  scope: RustModuleScope;
+  symbol: RustOutputSymbol;
+  registrations: Set<ChildModuleRegistration>;
+}
+
+/**
+ * Result returned by {@link RustModuleScope.acquireChildModule}.
+ */
+export interface AcquiredChildModule {
+  /**
+   * The shared child {@link RustModuleScope} for this logical module.
+   */
+  scope: RustModuleScope;
+
+  /**
+   * The child module's {@link RustOutputSymbol} in the parent's `types` space.
+   */
+  symbol: RustOutputSymbol;
+
+  /**
+   * Update this registration's reactive props (`pub`, `attributes`, `refkey`).
+   */
+  update: (options: {
+    pub?: RustVisibilityProps["pub"];
+    attributes?: Children[];
+    refkey?: Refkey | Refkey[];
+  }) => void;
+
+  /**
+   * Release this registration on unmount. When the last registration is
+   * released, the child `mod` entry and module symbol are cleaned up.
+   */
+  release: () => void;
+}
+
 const TYPE_NAMESPACE_KINDS = new Set<RustSymbolKind>([
   "struct",
   "enum",
@@ -70,14 +136,20 @@ export interface RustModuleScopeOptions extends OutputScopeOptions {
    * are derived from the scope `name`.
    */
   moduleSegments?: readonly string[];
+
+  /**
+   * Visibility of this module within its parent module (`undefined` for private).
+   */
+  visibility?: RustVisibility;
 }
 
 /**
- * Scope representing a Rust module (either a `ModuleDirectory` or a `SourceFile`).
+ * Scope representing a logical Rust module (a crate root, a `ModuleDirectory`,
+ * a standalone `.rs` file, or a paired `api.rs` + `api/` directory).
  *
  * Manages the module's `types` and `values` declaration spaces, child `mod`
- * declarations, and `use` imports with local alias tracking for conflict
- * resolution.
+ * declarations, reactive module visibility, and `use` imports with local alias
+ * tracking for conflict resolution.
  */
 export class RustModuleScope extends RustScopeBase {
   public static readonly declarationSpaces: readonly string[] = [
@@ -86,23 +158,39 @@ export class RustModuleScope extends RustScopeBase {
   ];
 
   #moduleSegments: readonly string[] | undefined;
+  #visibility: RustVisibility;
   #imports = shallowReactive<Map<string, Set<RustImportedSymbol>>>(new Map());
   #importedSymbols = shallowReactive<Map<RustOutputSymbol, RustOutputSymbol>>(
     new Map(),
   );
   #importEntries = new Map<RustOutputSymbol, UseImportEntry>();
+  #explicitUseCounts = shallowReactive<Map<string, number>>(new Map());
   #childModules = shallowReactive<Map<string, RustModuleDeclaration>>(
     new Map(),
   );
+  #childModuleStates = new Map<string, ChildModuleState>();
 
   constructor(
     name: string,
-    parent: RustCrateScope | RustModuleScope | undefined,
+    parent: RustModuleScope | undefined,
     options?: RustModuleScopeOptions,
   ) {
-    const { moduleSegments, ...scopeOptions } = options ?? {};
+    const { moduleSegments, visibility, ...scopeOptions } = options ?? {};
     super(name, parent, scopeOptions);
     this.#moduleSegments = moduleSegments ? [...moduleSegments] : undefined;
+    this.#visibility = visibility;
+  }
+
+  override get parent(): RustModuleScope | undefined {
+    return super.parent as RustModuleScope | undefined;
+  }
+
+  override set parent(value: RustModuleScope | undefined) {
+    super.parent = value;
+  }
+
+  override get enclosingModule(): RustModuleScope {
+    return this;
   }
 
   /**
@@ -112,16 +200,25 @@ export class RustModuleScope extends RustScopeBase {
     return this.#moduleSegments;
   }
 
-  override get parent(): RustCrateScope | RustModuleScope | undefined {
-    return super.parent as RustCrateScope | RustModuleScope | undefined;
+  /**
+   * Visibility of this module within its parent module (`pub`, `pub(crate)`,
+   * `pub(super)`, `pub(in ...)`, or `undefined` for private).
+   *
+   * @reactive
+   */
+  get visibility(): RustVisibility {
+    track(this, TrackOpTypes.GET, "visibility");
+    return this.#visibility;
   }
 
-  override set parent(value: RustCrateScope | RustModuleScope | undefined) {
-    super.parent = value;
-  }
+  set visibility(value: RustVisibility) {
+    const old = this.#visibility;
+    if (old === value) {
+      return;
+    }
 
-  override get enclosingModule(): RustModuleScope {
-    return this;
+    this.#visibility = value;
+    trigger(this, TriggerOpTypes.SET, "visibility", value, old);
   }
 
   /**
@@ -169,6 +266,7 @@ export class RustModuleScope extends RustScopeBase {
         isLocalImport: true,
         ignoreNamePolicy: true,
         symbolKind: targetSymbol.symbolKind,
+        metadata: { [RUST_USE_IMPORT_METADATA]: true },
       },
     );
 
@@ -233,6 +331,40 @@ export class RustModuleScope extends RustScopeBase {
   }
 
   /**
+   * Track a locally imported identifier introduced by an explicit
+   * `<UseStatement>` component (for prelude shadowing detection).
+   *
+   * @internal
+   */
+  addExplicitUseName(name: string): void {
+    const count = this.#explicitUseCounts.get(name) ?? 0;
+    this.#explicitUseCounts.set(name, count + 1);
+  }
+
+  /**
+   * Remove one reference to an explicit `<UseStatement>` identifier name.
+   *
+   * @internal
+   */
+  removeExplicitUseName(name: string): void {
+    const count = this.#explicitUseCounts.get(name) ?? 0;
+    if (count <= 1) {
+      this.#explicitUseCounts.delete(name);
+    } else {
+      this.#explicitUseCounts.set(name, count - 1);
+    }
+  }
+
+  /**
+   * Check whether an explicit `<UseStatement>` in this module introduces `name`.
+   *
+   * @internal
+   */
+  hasExplicitUseName(name: string): boolean {
+    return (this.#explicitUseCounts.get(name) ?? 0) > 0;
+  }
+
+  /**
    * Child modules registered under this module scope.
    */
   get childModules(): Map<string, RustModuleDeclaration> {
@@ -250,6 +382,172 @@ export class RustModuleScope extends RustScopeBase {
 
     this.#childModules.set(declaration.name, declaration);
     return declaration;
+  }
+
+  /**
+   * Remove a child module declaration by raw name.
+   */
+  removeChildModule(name: string): void {
+    this.#childModules.delete(name);
+  }
+
+  /**
+   * Acquire (creating or reusing) a logical child module scope and its
+   * corresponding module symbol in this scope's `types` space, with
+   * refcounted cleanup on release.
+   *
+   * Used by both `SourceFile` (e.g., `api.rs`) and `ModuleDirectory` (e.g.,
+   * `api/`) so Rust 2018+ paired `api.rs` + `api/` share one logical
+   * {@link RustModuleScope}, one `mod api;` declaration, and one module symbol.
+   */
+  acquireChildModule(
+    rawName: string,
+    options: {
+      scopeName: string;
+      pub?: RustVisibilityProps["pub"];
+      attributes?: Children[];
+      refkey?: Refkey | Refkey[];
+    },
+  ): AcquiredChildModule {
+    const refkeys =
+      options.refkey === undefined
+        ? []
+        : Array.isArray(options.refkey)
+          ? options.refkey
+          : [options.refkey];
+
+    const registration: ChildModuleRegistration = {
+      pub: options.pub,
+      attributes: options.attributes,
+      refkeys,
+    };
+
+    let state = this.#childModuleStates.get(rawName);
+    if (!state) {
+      const escapedIdent = escapeRustIdentifier(rawName);
+      const childScope = createScope(RustModuleScope, options.scopeName, this, {
+        binder: this.binder,
+        moduleSegments: [rawName],
+      });
+      const modSymbol = createSymbol(
+        RustOutputSymbol,
+        escapedIdent,
+        this.types,
+        {
+          binder: this.binder,
+          refkeys,
+          symbolKind: "module",
+          ignoreNamePolicy: true,
+        },
+      );
+      state = {
+        rawName,
+        scope: childScope,
+        symbol: modSymbol,
+        registrations: new Set(),
+      };
+      this.#childModuleStates.set(rawName, state);
+    }
+
+    state.registrations.add(registration);
+    this.#syncChildModuleState(state);
+
+    let released = false;
+    const update = (next: {
+      pub?: RustVisibilityProps["pub"];
+      attributes?: Children[];
+      refkey?: Refkey | Refkey[];
+    }) => {
+      if (released) {
+        return;
+      }
+      const nextRefkeys =
+        next.refkey === undefined
+          ? []
+          : Array.isArray(next.refkey)
+            ? next.refkey
+            : [next.refkey];
+      const pubChanged = registration.pub !== next.pub;
+      const attrsChanged = registration.attributes !== next.attributes;
+      const refkeysChanged =
+        registration.refkeys.length !== nextRefkeys.length ||
+        registration.refkeys.some((rk, i) => rk !== nextRefkeys[i]);
+      if (!pubChanged && !attrsChanged && !refkeysChanged) {
+        return;
+      }
+      registration.pub = next.pub;
+      registration.attributes = next.attributes;
+      registration.refkeys = nextRefkeys;
+      this.#syncChildModuleState(state);
+    };
+
+    const release = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      state.registrations.delete(registration);
+      if (state.registrations.size === 0) {
+        this.#childModules.delete(rawName);
+        this.#childModuleStates.delete(rawName);
+        state.symbol.delete();
+      } else {
+        this.#syncChildModuleState(state);
+      }
+    };
+
+    return {
+      scope: state.scope,
+      symbol: state.symbol,
+      update,
+      release,
+    };
+  }
+
+  /**
+   * Update the effective `pub` / `attributes` for an active child module
+   * registration (used when reactive props change).
+   *
+   * @internal
+   */
+  syncChildModuleDeclaration(rawName: string): void {
+    const state = this.#childModuleStates.get(rawName);
+    if (state) {
+      this.#syncChildModuleState(state);
+    }
+  }
+
+  #syncChildModuleState(state: ChildModuleState): void {
+    let effectivePub: RustVisibilityProps["pub"] = undefined;
+    const allAttributes: Children[] = [];
+    const allRefkeys: Refkey[] = [];
+
+    for (const reg of state.registrations) {
+      if (effectivePub === undefined && reg.pub !== undefined) {
+        effectivePub = reg.pub;
+      }
+      if (reg.attributes) {
+        allAttributes.push(...reg.attributes);
+      }
+      for (const rk of reg.refkeys) {
+        if (!allRefkeys.includes(rk)) {
+          allRefkeys.push(rk);
+        }
+      }
+    }
+
+    const refkeysChanged =
+      state.symbol.refkeys.length !== allRefkeys.length ||
+      state.symbol.refkeys.some((rk, i) => rk !== allRefkeys[i]);
+    if (refkeysChanged) {
+      state.symbol.refkeys = allRefkeys;
+      this.binder?.notifySymbolCreated(state.symbol);
+    }
+    this.#childModules.set(state.rawName, {
+      name: state.rawName,
+      pub: effectivePub,
+      attributes: allAttributes.length > 0 ? allAttributes : undefined,
+    });
   }
 
   /**

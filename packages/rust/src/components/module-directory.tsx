@@ -1,10 +1,10 @@
 import {
   createScope,
-  createSymbol,
+  effect,
+  onCleanup,
   Scope,
   SourceDirectory,
   SourceDirectoryContext,
-  useBinder,
   useContext,
   useScope,
   type Children,
@@ -12,10 +12,8 @@ import {
 } from "@alloy-js/core";
 import { join } from "pathe";
 
-import { RustCrateScope } from "../scopes/rust-crate-scope.js";
 import { RustModuleScope } from "../scopes/rust-module-scope.js";
 import { moduleNameSegments } from "../symbols/reference.jsx";
-import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
 import { applyVisibility, type RustVisibilityProps } from "./visibility.jsx";
 
 /**
@@ -46,15 +44,12 @@ export interface ModuleDirectoryProps extends RustVisibilityProps {
   children?: Children;
 }
 
-function getModuleName(path: string): string {
-  const segments = path.split("/").filter((segment) => segment.length > 0);
-  return segments[segments.length - 1] ?? path;
-}
-
 /**
- * Represents a Rust directory module (e.g., `api/` with `api/mod.rs` and
- * submodules). Registers a child `mod` declaration on the enclosing crate or
- * module scope and creates a nested {@link RustModuleScope}.
+ * Represents a Rust directory module (either traditional `api/mod.rs` +
+ * submodules or Rust 2018+ `api.rs` + `api/` submodules). Registers a child
+ * `mod` declaration and module symbol on the enclosing crate or module scope,
+ * shares its logical {@link RustModuleScope} with any paired `api.rs` or
+ * `api/mod.rs`, and cleans up on unmount.
  *
  * @example
  * ```tsx
@@ -78,40 +73,39 @@ export function ModuleDirectory(props: ModuleDirectoryProps): Children {
     : props.path;
   const parentScope = useScope();
   const scopeParent =
-    parentScope instanceof RustCrateScope ||
-    parentScope instanceof RustModuleScope
-      ? parentScope
-      : undefined;
+    parentScope instanceof RustModuleScope ? parentScope : undefined;
   const segments = moduleNameSegments(props.path);
-  const moduleName = getModuleName(props.path);
+
+  let scope: RustModuleScope;
 
   if (scopeParent && segments.length === 1) {
-    scopeParent.addChildModule({
-      name: moduleName,
+    const modName = segments[0];
+    const acquired = scopeParent.acquireChildModule(modName, {
+      scopeName: fullPath,
       pub: props.pub,
       attributes: props.attributes,
+      refkey: props.refkey,
     });
-
-    if (props.refkey !== undefined) {
-      const modSym = createSymbol(
-        RustOutputSymbol,
-        moduleName,
-        scopeParent.types,
-        {
-          binder: scopeParent.binder ?? useBinder(),
-          refkeys: props.refkey,
-          symbolKind: "module",
-          ignoreNamePolicy: true,
-        },
-      );
-      applyVisibility(modSym, props.pub);
-    }
+    effect(() => {
+      acquired.update({
+        pub: props.pub,
+        attributes: props.attributes,
+        refkey: props.refkey,
+      });
+    });
+    applyVisibility(
+      [acquired.symbol, acquired.scope],
+      () => scopeParent.childModules.get(modName)?.pub,
+      { declaringModule: scopeParent, scope: scopeParent },
+    );
+    onCleanup(() => acquired.release());
+    scope = acquired.scope;
+  } else {
+    scope = createScope(RustModuleScope, fullPath, scopeParent, {
+      binder: scopeParent?.binder,
+      moduleSegments: segments,
+    });
   }
-
-  const scope = createScope(RustModuleScope, fullPath, scopeParent, {
-    binder: scopeParent?.binder,
-    moduleSegments: segments,
-  });
 
   return (
     <SourceDirectory path={props.path}>

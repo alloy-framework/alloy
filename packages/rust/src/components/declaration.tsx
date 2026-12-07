@@ -1,7 +1,9 @@
 import {
   Declaration as CoreDeclaration,
   createSymbol,
+  For,
   onCleanup,
+  Show,
   useBinder,
   type Children,
   type Namekey,
@@ -10,7 +12,6 @@ import {
 
 import { useRustNamePolicy, type RustElements } from "../name-policy.js";
 import { useRustScope } from "../scopes/contexts.js";
-import { RustCrateScope } from "../scopes/rust-crate-scope.js";
 import { RustLexicalScope } from "../scopes/rust-lexical-scope.js";
 import { RustModuleScope } from "../scopes/rust-module-scope.js";
 import {
@@ -28,7 +29,6 @@ import {
   RustOutputSymbol,
   type RustSymbolKind,
 } from "../symbols/rust-output-symbol.js";
-import { RustActiveDeclarationContext } from "./name.jsx";
 import {
   applyVisibility,
   VisibilityPrefix,
@@ -36,13 +36,20 @@ import {
 } from "./visibility.jsx";
 
 /**
- * Props for {@link Declaration} when providing a pre-created symbol.
+ * Shared base props for {@link Declaration}.
  */
-export interface DeclarationPropsWithSymbol {
+export interface DeclarationPropsBase {
   /**
-   * The pre-created Rust symbol for this declaration.
+   * Optional documentation comment rendered above attributes and visibility.
+   * Rendered inside the declaration context so `<Name />` resolves inside docs.
    */
-  symbol: RustOutputSymbol;
+  doc?: Children;
+
+  /**
+   * Optional outer attributes (e.g., `#[derive(Debug)]`) rendered below `doc`
+   * and above the visibility modifier.
+   */
+  attributes?: Children[];
 
   /**
    * The declaration body rendered inside the declaration context.
@@ -51,9 +58,20 @@ export interface DeclarationPropsWithSymbol {
 }
 
 /**
+ * Props for {@link Declaration} when providing a pre-created symbol.
+ */
+export interface DeclarationPropsWithSymbol extends DeclarationPropsBase {
+  /**
+   * The pre-created Rust symbol for this declaration.
+   */
+  symbol: RustOutputSymbol;
+}
+
+/**
  * Props for {@link Declaration} when creating a symbol inline.
  */
-export interface DeclarationPropsWithInfo extends RustVisibilityProps {
+export interface DeclarationPropsWithInfo
+  extends DeclarationPropsBase, RustVisibilityProps {
   /**
    * The base name (or namekey) of this declaration.
    */
@@ -73,11 +91,6 @@ export interface DeclarationPropsWithInfo extends RustVisibilityProps {
    * Arbitrary metadata attached to the created symbol.
    */
   metadata?: Record<string, unknown>;
-
-  /**
-   * The declaration body rendered inside the declaration context.
-   */
-  children?: Children;
 }
 
 /**
@@ -109,8 +122,9 @@ function toRustSymbolKind(nameKind: RustElements): RustSymbolKind {
 
 /**
  * Wraps a Rust declaration in Alloy's {@link @alloy-js/core#Declaration}
- * context, emits its reactive visibility prefix from the symbol, and enables
- * `<Name />` inside its children.
+ * context, emits `doc`, `attributes`, and reactive visibility in canonical
+ * Rust order (`doc` -> `attributes` -> `pub` -> body), and enables `<Name />`
+ * inside its children (including inside `doc`).
  *
  * Accepts either a pre-created `symbol` or declaration metadata (`name`,
  * `nameKind`, `pub`, `refkey`).
@@ -118,7 +132,12 @@ function toRustSymbolKind(nameKind: RustElements): RustSymbolKind {
  * @example
  * ```tsx
  * <SourceFile path="lib.rs">
- *   <Declaration name="Config" nameKind="struct" pub>
+ *   <Declaration
+ *     name="Config"
+ *     nameKind="struct"
+ *     pub
+ *     attributes={[code`#[derive(Debug)]`]}
+ *   >
  *     struct <Name />;
  *   </Declaration>
  * </SourceFile>
@@ -135,7 +154,6 @@ export function Declaration(props: DeclarationProps): Children {
     const factoryOpts = {
       refkeys: props.refkey,
       metadata: props.metadata,
-      pub: props.pub,
     };
 
     switch (rustNameKind) {
@@ -158,34 +176,23 @@ export function Declaration(props: DeclarationProps): Children {
         sym = createConstSymbol(props.name, factoryOpts);
         break;
       case "parameter":
-        sym = createParameterSymbol(props.name, {
-          refkeys: props.refkey,
-          metadata: props.metadata,
-        });
+        sym = createParameterSymbol(props.name, factoryOpts);
         break;
       case "type-parameter":
-        sym = createTypeParameterSymbol(props.name, {
-          refkeys: props.refkey,
-          metadata: props.metadata,
-        });
+        sym = createTypeParameterSymbol(props.name, factoryOpts);
         break;
       default: {
         if (rustNameKind === "variable" && scope instanceof RustLexicalScope) {
-          sym = createVariableSymbol(props.name, {
-            refkeys: props.refkey,
-            metadata: props.metadata,
-          });
+          sym = createVariableSymbol(props.name, factoryOpts);
         } else {
           let targetSpace;
           if (
-            scope instanceof RustCrateScope ||
-            scope instanceof RustModuleScope
+            scope instanceof RustModuleScope ||
+            scope instanceof RustLexicalScope
           ) {
             targetSpace = TYPE_NAME_KINDS.has(rustNameKind)
               ? scope.types
               : scope.values;
-          } else if (scope instanceof RustLexicalScope) {
-            targetSpace = scope.localVariables;
           } else {
             throw new Error(
               "Rust Declaration can only create symbols in crate, module, or lexical scopes. Use MemberDeclaration for member scopes.",
@@ -200,21 +207,29 @@ export function Declaration(props: DeclarationProps): Children {
             symbolKind: toRustSymbolKind(rustNameKind),
             metadata: props.metadata,
           });
-          applyVisibility(sym, props.pub);
         }
         break;
       }
     }
 
+    applyVisibility(sym, () => props.pub);
     onCleanup(() => sym.delete());
   }
 
   return (
     <CoreDeclaration symbol={sym}>
-      <RustActiveDeclarationContext.Provider value={sym}>
-        <VisibilityPrefix symbol={sym} />
-        {props.children}
-      </RustActiveDeclarationContext.Provider>
+      <Show when={props.doc !== undefined}>
+        {props.doc}
+        <hbr />
+      </Show>
+      <Show when={Boolean(props.attributes && props.attributes.length > 0)}>
+        <For each={props.attributes!} hardline>
+          {(attr) => attr}
+        </For>
+        <hbr />
+      </Show>
+      <VisibilityPrefix symbol={sym} />
+      {props.children}
     </CoreDeclaration>
   );
 }

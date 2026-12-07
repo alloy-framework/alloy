@@ -87,7 +87,25 @@ const RAW_ESCAPABLE_KEYWORDS = new Set([
   "yield",
 ]);
 
-function ensureNonReservedName(name: string): string {
+const SNAKE_CASE_OPTIONS = {
+  prefixCharacters: "_",
+  suffixCharacters: "_",
+};
+
+/**
+ * Escape a Rust identifier if it collides with a strict or reserved keyword.
+ *
+ * - Raw-escapable keywords are prefixed with `r#` (e.g., `"type"` -> `"r#type"`).
+ * - Non-raw keywords (`crate`, `self`, `super`, `Self`) are suffixed with `_`
+ *   because Rust forbids them as raw identifiers.
+ * - Already raw-escaped identifiers (`r#...`) and non-keyword identifiers are
+ *   returned unchanged.
+ */
+export function escapeRustIdentifier(name: string): string {
+  if (name.startsWith("r#")) {
+    return name;
+  }
+
   if (NON_RAW_KEYWORDS.has(name)) {
     return `${name}_`;
   }
@@ -99,11 +117,25 @@ function ensureNonReservedName(name: string): string {
   return name;
 }
 
+function sanitizeRustIdentifier(name: string): string {
+  const cleaned = name.replace(/[^A-Za-z0-9_]/g, "");
+  if (cleaned.length === 0) {
+    return "_";
+  }
+
+  if (/^[0-9]/.test(cleaned)) {
+    return `_${cleaned}`;
+  }
+
+  return cleaned;
+}
+
 /**
  * Create a Rust naming policy that converts names to idiomatic Rust casing
  * (`PascalCase` for types, `SCREAMING_SNAKE_CASE` for constants, `snake_case`
- * for functions, fields, variables, parameters, and modules) and escapes
- * reserved Rust keywords.
+ * for functions, fields, variables, parameters, and modules), preserves
+ * leading/trailing underscores in snake/constant case, sanitizes digit-leading
+ * or invalid characters, and escapes reserved Rust keywords.
  *
  * Raw-escapable keywords are prefixed with `r#` (e.g., `r#type`). Non-raw
  * keywords (`self`, `Self`, `super`, `crate`) are suffixed with `_` because
@@ -111,6 +143,10 @@ function ensureNonReservedName(name: string): string {
  */
 export function createRustNamePolicy(): NamePolicy<RustElements> {
   return createNamePolicy((name, element) => {
+    if (name === "_") {
+      return "_";
+    }
+
     let transformedName: string;
 
     switch (element) {
@@ -123,14 +159,14 @@ export function createRustNamePolicy(): NamePolicy<RustElements> {
         transformedName = pascalCase(name);
         break;
       case "constant":
-        transformedName = constantCase(name);
+        transformedName = constantCase(name, SNAKE_CASE_OPTIONS);
         break;
       default:
-        transformedName = snakeCase(name);
+        transformedName = snakeCase(name, SNAKE_CASE_OPTIONS);
         break;
     }
 
-    return ensureNonReservedName(transformedName);
+    return escapeRustIdentifier(sanitizeRustIdentifier(transformedName));
   });
 }
 

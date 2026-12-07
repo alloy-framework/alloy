@@ -1,5 +1,6 @@
 /**
- * Primitive types and traits/types automatically in scope across all Rust editions.
+ * Primitive types, functions, traits, and types automatically in scope across
+ * all Rust editions in `std`.
  */
 const BASE_PRELUDE_ITEMS: readonly string[] = [
   "AsMut",
@@ -39,6 +40,7 @@ const BASE_PRELUDE_ITEMS: readonly string[] = [
   "Vec",
   "bool",
   "char",
+  "drop",
   "f32",
   "f64",
   "i128",
@@ -55,6 +57,18 @@ const BASE_PRELUDE_ITEMS: readonly string[] = [
   "u8",
   "usize",
 ];
+
+/**
+ * Items that are in the `std` prelude (via `alloc`) but are NOT in the `core`
+ * prelude.
+ */
+const STD_ONLY_PRELUDE_ITEMS: ReadonlySet<string> = new Set([
+  "Box",
+  "String",
+  "ToOwned",
+  "ToString",
+  "Vec",
+]);
 
 /** Items added to the Rust prelude in the 2021 edition. */
 const EDITION_2021_ADDITIONS: readonly string[] = [
@@ -111,10 +125,10 @@ const PRELUDE_BY_EDITION: Record<string, ReadonlySet<string>> = {
 };
 
 /**
- * Canonical `std`/`core`/`alloc` module paths that each Rust prelude item
- * originates from. Items defined in other modules with the same name (such as
- * `std::io::Result` or `std::fmt::Result`) are NOT in the prelude and must
- * still emit explicit `use` imports.
+ * Canonical `std`/`core` module paths that each Rust prelude item originates
+ * from. Items defined in other modules or deeper submodules (such as
+ * `std::io::Result`, `std::fmt::Result`, or `std::result::sub::Result`) are
+ * NOT in the prelude and must still emit explicit `use` imports.
  */
 const PRELUDE_ITEM_MODULES: Readonly<Record<string, readonly string[]>> = {
   AsMut: ["convert"],
@@ -160,6 +174,7 @@ const PRELUDE_ITEM_MODULES: Readonly<Record<string, readonly string[]>> = {
   TryInto: ["convert"],
   Unpin: ["marker"],
   Vec: ["vec"],
+  drop: ["mem"],
 };
 
 /**
@@ -174,23 +189,52 @@ export function getPreludeForEdition(edition?: string): ReadonlySet<string> {
 }
 
 /**
- * Check whether an item from a built-in Rust crate (`std`, `core`, `alloc`)
- * with the given `name` and crate-relative `moduleSegments` is automatically in
- * scope via the active Rust edition's prelude.
+ * Check whether an item from a built-in Rust crate (`std` or `core`) with the
+ * given `name` and crate-relative `moduleSegments` is automatically in scope
+ * via the active Rust edition's prelude.
+ *
+ * - `alloc` has no automatic prelude in Rust, so items from `alloc` return `false`.
+ * - `core` excludes allocation-backed items (`Box`, `String`, `Vec`, `ToOwned`,
+ *   `ToString`).
+ * - Only root primitives, `prelude` re-exports, or exact single-segment
+ *   canonical modules (e.g., `std::result::Result`, not `std::result::sub::Result`)
+ *   match.
  */
 export function isPreludeItem(
   name: string,
   moduleSegments: readonly string[],
   edition?: string,
+  crateName?: string,
 ): boolean {
+  if (crateName === "alloc") {
+    return false;
+  }
+
+  if (crateName === "core" && STD_ONLY_PRELUDE_ITEMS.has(name)) {
+    return false;
+  }
+
   const prelude = getPreludeForEdition(edition);
   if (!prelude.has(name)) {
     return false;
   }
 
-  // Root-level prelude items (e.g., primitives or items re-exported under `prelude::*`)
-  if (moduleSegments.length === 0 || moduleSegments[0] === "prelude") {
+  // Root-level prelude items (e.g., primitives)
+  if (moduleSegments.length === 0) {
     return true;
+  }
+
+  // Re-exported directly under `prelude` or `prelude::v1` / `prelude::rust_*`
+  if (
+    moduleSegments[0] === "prelude" &&
+    (moduleSegments.length === 1 || moduleSegments.length === 2)
+  ) {
+    return true;
+  }
+
+  // Exact top-level canonical module only (reject deeper nested submodules)
+  if (moduleSegments.length !== 1) {
+    return false;
   }
 
   const allowedModules = PRELUDE_ITEM_MODULES[name];

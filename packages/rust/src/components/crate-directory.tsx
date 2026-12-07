@@ -1,8 +1,10 @@
 import {
+  computed,
   createScope,
   Scope,
   Show,
   SourceDirectory,
+  Wrap,
   type Children,
 } from "@alloy-js/core";
 
@@ -31,11 +33,11 @@ export interface CrateDirectoryProps {
   path?: string;
 
   /**
-   * Optional subdirectory under the crate root where Rust source files are
-   * emitted (e.g., `"src"` for standard Cargo layout). When omitted, children
-   * are emitted directly under `path`.
+   * Subdirectory under the crate root where Rust source files are emitted.
+   * Defaults to `"src"` (standard Cargo layout). Pass `null` for a flat layout
+   * directly under `path`.
    */
-  srcDir?: string;
+  srcDir?: string | null;
 
   /**
    * Crate version string (e.g., `"0.1.0"`).
@@ -53,13 +55,13 @@ export interface CrateDirectoryProps {
   crateType?: "lib" | "bin";
 
   /**
-   * Explicit dependencies written into `Cargo.toml` when `includeCargoToml` is enabled.
+   * Explicit dependencies merged into `Cargo.toml` when `includeCargoToml` is enabled.
    */
   dependencies?: Record<string, CrateDependency>;
 
   /**
    * Whether to automatically emit a `Cargo.toml` manifest at the crate root.
-   * Defaults to `false` (opt-in).
+   * Defaults to `true`. Pass `false` to opt out.
    */
   includeCargoToml?: boolean;
 
@@ -71,14 +73,14 @@ export interface CrateDirectoryProps {
 
 /**
  * Root directory component for a Rust crate. Establishes a
- * {@link RustCrateScope} and {@link CrateContext}, optionally nests Rust
- * sources inside `srcDir` (e.g., `src/`), and optionally emits `Cargo.toml`
- * when `includeCargoToml` is enabled.
+ * {@link RustCrateScope} and reactive {@link CrateContext}, places Rust
+ * sources inside `src/` by default (pass `srcDir={null}` for a flat layout),
+ * and emits `Cargo.toml` by default (pass `includeCargoToml={false}` to opt out).
  *
  * @example
  * ```tsx
  * <Output>
- *   <CrateDirectory name="my_crate" srcDir="src" includeCargoToml>
+ *   <CrateDirectory name="my_crate">
  *     <SourceFile path="lib.rs" />
  *     <SourceFile path="models.rs" pub>
  *       <Declaration name="User" nameKind="struct" pub>
@@ -91,34 +93,45 @@ export interface CrateDirectoryProps {
  */
 export function CrateDirectory(props: CrateDirectoryProps): Children {
   const scope = createScope(RustCrateScope, props.name, props.version);
+  const resolvedSrcDir = computed(() => {
+    if (props.srcDir === null || props.srcDir === "") {
+      return undefined;
+    }
+    return props.srcDir ?? "src";
+  });
+
   const context: CrateContextValue = {
     scope,
-    name: props.name,
-    version: props.version,
-    edition: props.edition ?? "2021",
-    crateType: props.crateType ?? "lib",
-    srcDir: props.srcDir,
+    get name() {
+      return props.name;
+    },
+    get version() {
+      return props.version;
+    },
+    get edition() {
+      return props.edition ?? "2021";
+    },
+    get crateType() {
+      return props.crateType ?? "lib";
+    },
+    get srcDir() {
+      return resolvedSrcDir.value;
+    },
   };
 
   return (
     <SourceDirectory path={props.path ?? "."}>
       <Scope value={scope}>
         <CrateContext.Provider value={context}>
-          <Show when={props.srcDir !== undefined}>
-            <SourceDirectory path={props.srcDir!}>
-              {props.children}
-            </SourceDirectory>
-          </Show>
-          <Show when={props.srcDir === undefined}>{props.children}</Show>
-          <Show when={Boolean(props.includeCargoToml)}>
-            <CargoTomlFile
-              name={props.name}
-              version={props.version}
-              edition={props.edition}
-              crateType={props.crateType}
-              srcDir={props.srcDir}
-              dependencies={props.dependencies}
-            />
+          <Wrap
+            when={resolvedSrcDir.value !== undefined}
+            with={SourceDirectory}
+            props={{ path: resolvedSrcDir.value ?? "src" }}
+          >
+            {props.children}
+          </Wrap>
+          <Show when={props.includeCargoToml ?? true}>
+            <CargoTomlFile dependencies={props.dependencies} />
           </Show>
         </CrateContext.Provider>
       </Scope>

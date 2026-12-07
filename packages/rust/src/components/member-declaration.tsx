@@ -1,7 +1,9 @@
 import {
   MemberDeclaration as CoreMemberDeclaration,
   createSymbol,
+  For,
   onCleanup,
+  Show,
   useBinder,
   useMemberContext,
   type Children,
@@ -11,12 +13,13 @@ import {
 
 import { useRustNamePolicy, type RustElements } from "../name-policy.js";
 import { useRustScopeIfPresent } from "../scopes/contexts.js";
+import { RustTraitImplScope } from "../scopes/rust-trait-impl-scope.js";
 import { FunctionSymbol } from "../symbols/function-symbol.js";
+import { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
 import {
   RustOutputSymbol,
   type RustSymbolKind,
 } from "../symbols/rust-output-symbol.js";
-import { RustActiveDeclarationContext } from "./name.jsx";
 import {
   applyVisibility,
   VisibilityPrefix,
@@ -24,13 +27,21 @@ import {
 } from "./visibility.jsx";
 
 /**
- * Props for {@link MemberDeclaration} when providing a pre-created member symbol.
+ * Shared base props for {@link MemberDeclaration}.
  */
-export interface MemberDeclarationPropsWithSymbol {
+export interface MemberDeclarationPropsBase {
   /**
-   * The pre-created Rust member symbol.
+   * Optional documentation comment rendered above attributes and visibility.
+   * Rendered inside the member declaration context so `<MemberName />` resolves
+   * inside docs.
    */
-  symbol: RustOutputSymbol;
+  doc?: Children;
+
+  /**
+   * Optional outer attributes (e.g., `#[serde(rename = "id")]`) rendered below
+   * `doc` and above the visibility modifier.
+   */
+  attributes?: Children[];
 
   /**
    * The member body rendered inside the member declaration context.
@@ -39,9 +50,20 @@ export interface MemberDeclarationPropsWithSymbol {
 }
 
 /**
+ * Props for {@link MemberDeclaration} when providing a pre-created member symbol.
+ */
+export interface MemberDeclarationPropsWithSymbol extends MemberDeclarationPropsBase {
+  /**
+   * The pre-created Rust member symbol.
+   */
+  symbol: RustOutputSymbol;
+}
+
+/**
  * Props for {@link MemberDeclaration} when creating a member symbol inline.
  */
-export interface MemberDeclarationPropsWithInfo extends RustVisibilityProps {
+export interface MemberDeclarationPropsWithInfo
+  extends MemberDeclarationPropsBase, RustVisibilityProps {
   /**
    * The base name (or namekey) of this member.
    */
@@ -62,11 +84,6 @@ export interface MemberDeclarationPropsWithInfo extends RustVisibilityProps {
    * Arbitrary metadata attached to the created member symbol.
    */
   metadata?: Record<string, unknown>;
-
-  /**
-   * The member body rendered inside the member declaration context.
-   */
-  children?: Children;
 }
 
 /**
@@ -91,14 +108,15 @@ function toMemberSymbolKind(nameKind: RustElements): RustSymbolKind {
 
 /**
  * Declares a Rust member symbol (field, variant, method, or associated item)
- * inside a {@link MemberScope}, emits its reactive visibility prefix from the
- * symbol, and enables `<Name />` inside its children.
+ * inside a {@link MemberScope} (or {@link RustTraitImplScope}), emits `doc`,
+ * `attributes`, and reactive visibility in canonical Rust order, and enables
+ * `<MemberName />` inside its children (including inside `doc`).
  *
  * @example
  * ```tsx
  * <MemberScope ownerSymbol={structSym}>
  *   <MemberDeclaration name="id" nameKind="field" pub>
- *     <Name />: u64,
+ *     <MemberName />: u64,
  *   </MemberDeclaration>
  * </MemberScope>
  * ```
@@ -109,57 +127,103 @@ export function MemberDeclaration(props: MemberDeclarationProps): Children {
   if ("symbol" in props) {
     sym = props.symbol;
   } else {
-    const memberCtx = useMemberContext();
     const scope = useRustScopeIfPresent();
-    const owner = memberCtx?.ownerSymbol ?? scope?.ownerSymbol;
-    if (!(owner instanceof RustOutputSymbol)) {
-      throw new Error(
-        "Rust MemberDeclaration must be rendered inside a MemberScope with a RustOutputSymbol owner.",
-      );
-    }
-
     const rustNameKind: RustElements = props.nameKind ?? "field";
-    const binder = owner.binder ?? scope?.binder ?? useBinder();
-    const commonOpts = {
-      binder,
-      refkeys: props.refkey,
-      namePolicy: useRustNamePolicy().for(rustNameKind),
-      symbolKind: toMemberSymbolKind(rustNameKind),
-      metadata: props.metadata,
-    };
 
-    if (rustNameKind === "method") {
-      sym = createSymbol(FunctionSymbol, props.name, owner.members, commonOpts);
-    } else if (rustNameKind === "field") {
-      sym = createSymbol(
-        RustOutputSymbol,
-        props.name,
-        owner.fields,
-        commonOpts,
-      );
-    } else if (rustNameKind === "type-alias") {
-      sym = createSymbol(
-        RustOutputSymbol,
-        props.name,
-        owner.associatedTypes,
-        commonOpts,
-      );
+    if (scope instanceof RustTraitImplScope) {
+      const binder = scope.binder ?? useBinder();
+      const commonOpts = {
+        binder,
+        refkeys: props.refkey,
+        namePolicy: useRustNamePolicy().for(rustNameKind),
+        symbolKind: toMemberSymbolKind(rustNameKind),
+        metadata: props.metadata,
+      };
+      if (rustNameKind === "method") {
+        sym = createSymbol(
+          FunctionSymbol,
+          props.name,
+          scope.values,
+          commonOpts,
+        );
+      } else if (rustNameKind === "type-alias") {
+        sym = createSymbol(
+          RustOutputSymbol,
+          props.name,
+          scope.types,
+          commonOpts,
+        );
+      } else {
+        sym = createSymbol(RustOutputSymbol, props.name, scope.values, {
+          ...commonOpts,
+          isConst: rustNameKind === "constant",
+        });
+      }
     } else {
-      sym = createSymbol(RustOutputSymbol, props.name, owner.members, {
-        ...commonOpts,
-        isConst: rustNameKind === "constant",
-      });
+      const memberCtx = useMemberContext();
+      const owner = memberCtx?.ownerSymbol ?? scope?.ownerSymbol;
+      if (!(owner instanceof NamedTypeSymbol)) {
+        throw new Error(
+          "Rust MemberDeclaration must be rendered inside a MemberScope with a NamedTypeSymbol owner.",
+        );
+      }
+
+      const binder = owner.binder ?? scope?.binder ?? useBinder();
+      const commonOpts = {
+        binder,
+        refkeys: props.refkey,
+        namePolicy: useRustNamePolicy().for(rustNameKind),
+        symbolKind: toMemberSymbolKind(rustNameKind),
+        metadata: props.metadata,
+      };
+
+      if (rustNameKind === "method") {
+        sym = createSymbol(
+          FunctionSymbol,
+          props.name,
+          owner.members,
+          commonOpts,
+        );
+      } else if (rustNameKind === "field") {
+        sym = createSymbol(
+          RustOutputSymbol,
+          props.name,
+          owner.fields,
+          commonOpts,
+        );
+      } else if (rustNameKind === "type-alias") {
+        sym = createSymbol(
+          RustOutputSymbol,
+          props.name,
+          owner.associatedTypes,
+          commonOpts,
+        );
+      } else {
+        sym = createSymbol(RustOutputSymbol, props.name, owner.members, {
+          ...commonOpts,
+          isConst: rustNameKind === "constant",
+        });
+      }
     }
-    applyVisibility(sym, props.pub);
+
+    applyVisibility(sym, () => props.pub);
     onCleanup(() => sym.delete());
   }
 
   return (
     <CoreMemberDeclaration symbol={sym}>
-      <RustActiveDeclarationContext.Provider value={sym}>
-        <VisibilityPrefix symbol={sym} />
-        {props.children}
-      </RustActiveDeclarationContext.Provider>
+      <Show when={props.doc !== undefined}>
+        {props.doc}
+        <hbr />
+      </Show>
+      <Show when={Boolean(props.attributes && props.attributes.length > 0)}>
+        <For each={props.attributes!} hardline>
+          {(attr) => attr}
+        </For>
+        <hbr />
+      </Show>
+      <VisibilityPrefix symbol={sym} />
+      {props.children}
     </CoreMemberDeclaration>
   );
 }

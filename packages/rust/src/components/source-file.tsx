@@ -1,11 +1,16 @@
 import {
+  childrenArray,
+  code,
+  computed,
   SourceFile as CoreSourceFile,
   createScope,
-  createSymbol,
+  effect,
+  For,
+  memo,
+  onCleanup,
   Scope,
   Show,
   SourceDirectoryContext,
-  useBinder,
   useContext,
   useScope,
   type Children,
@@ -20,7 +25,6 @@ import {
 import { RustCrateScope } from "../scopes/rust-crate-scope.js";
 import { RustModuleScope } from "../scopes/rust-module-scope.js";
 import { moduleNameSegments } from "../symbols/reference.jsx";
-import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
 import { ModDeclarations } from "./mod-declarations.jsx";
 import { Reference } from "./reference.jsx";
 import { UseStatements } from "./use-statements.jsx";
@@ -49,6 +53,12 @@ export interface SourceFileProps
   attributes?: Children[];
 
   /**
+   * Optional inner module documentation comment rendered at the top of the
+   * file. Plain strings are formatted line-by-line with `//! ` prefixes.
+   */
+  doc?: Children;
+
+  /**
    * Optional header content emitted at the top of the file after `headerComment`.
    */
   header?: Children;
@@ -70,34 +80,61 @@ interface SourceFileHeaderProps {
   headerComment?: Children;
 }
 
+interface PrefixedLinesProps {
+  text: string;
+  prefix: string;
+}
+
+function PrefixedLines(props: PrefixedLinesProps): Children {
+  const lines = computed(() => props.text.split("\n"));
+  return (
+    <For each={lines.value} hardline>
+      {(line) =>
+        line.length > 0 ? code`${props.prefix} ${line}` : props.prefix
+      }
+    </For>
+  );
+}
+
+function SourceFileHeader(props: SourceFileHeaderProps): Children {
+  return (
+    <>
+      <Show when={props.headerComment !== undefined}>
+        {memo(() =>
+          typeof props.headerComment === "string" ? (
+            <PrefixedLines text={props.headerComment} prefix="//" />
+          ) : (
+            props.headerComment
+          ),
+        )}
+        <Show when={props.header !== undefined}>
+          <hbr />
+        </Show>
+      </Show>
+      <Show when={props.header !== undefined}>{props.header}</Show>
+      <hbr />
+    </>
+  );
+}
+
+function isCrateRootFile(path: string): boolean {
+  const segments = path.split("/").filter((segment) => segment.length > 0);
+  if (segments.length !== 1) {
+    return false;
+  }
+  return segments[0] === "lib.rs" || segments[0] === "main.rs";
+}
+
+function isModRootFile(path: string): boolean {
+  const segments = path.split("/").filter((segment) => segment.length > 0);
+  return segments.length === 1 && segments[0] === "mod.rs";
+}
+
 function isModuleRootPath(path: string): boolean {
   const fileName = path.split("/").pop() ?? path;
   return (
     fileName === "lib.rs" || fileName === "main.rs" || fileName === "mod.rs"
   );
-}
-
-function getDeclarationScope(
-  path: string,
-  parent: RustCrateScope | RustModuleScope | undefined,
-  scope: RustModuleScope,
-): RustCrateScope | RustModuleScope | undefined {
-  if (!isModuleRootPath(path)) {
-    return undefined;
-  }
-
-  if (path.endsWith("mod.rs") && parent instanceof RustModuleScope) {
-    return parent;
-  }
-
-  if (
-    (path.endsWith("lib.rs") || path.endsWith("main.rs")) &&
-    parent instanceof RustCrateScope
-  ) {
-    return parent;
-  }
-
-  return scope;
 }
 
 function getStandaloneModuleName(path: string): string {
@@ -115,45 +152,23 @@ function isDirectStandaloneModulePath(path: string): boolean {
   );
 }
 
-function formatHeaderComment(comment: Children): Children {
-  if (typeof comment !== "string") {
-    return comment;
-  }
-  return comment
-    .split("\n")
-    .map((line) => (line.length > 0 ? `// ${line}` : "//"))
-    .join("\n");
-}
-
-function SourceFileHeader(props: SourceFileHeaderProps): Children {
-  return (
-    <>
-      <Show when={props.headerComment !== undefined}>
-        {formatHeaderComment(props.headerComment)}
-        <Show when={props.header !== undefined}>
-          <hbr />
-        </Show>
-      </Show>
-      <Show when={props.header !== undefined}>{props.header}</Show>
-      <hbr />
-    </>
-  );
-}
-
 /**
- * Emits a Rust source file (`.rs`) with its own {@link RustModuleScope},
- * automatic `mod` declarations (for `lib.rs`, `main.rs`, and `mod.rs`),
- * automatic grouped `use` statements, and idiomatic 4-space Rust indentation
- * (configurable via {@link RustFormatOptions}).
+ * Emits a Rust source file (`.rs`) within its logical {@link RustModuleScope},
+ * with automatic `mod` declarations, grouped `use` statements, inner `//!`
+ * doc comments, and idiomatic 4-space Rust indentation (configurable via
+ * {@link RustFormatOptions}).
  *
- * Standalone `.rs` files (other than `lib.rs`, `main.rs`, and `mod.rs`) are
- * automatically registered as child modules on the enclosing crate or module
- * scope.
+ * - Root files (`lib.rs`/`main.rs` inside `CrateDirectory`, `mod.rs` inside
+ *   `ModuleDirectory`) share their enclosing logical module scope directly.
+ * - Standalone `.rs` files (e.g., `models.rs`, `api.rs`) register a child
+ *   module and module symbol on the enclosing module scope (and automatically
+ *   pair with a sibling `<ModuleDirectory path="api">` for Rust 2018+ module
+ *   layout), cleaning up on unmount.
  *
  * @example
  * ```tsx
  * <CrateDirectory name="my_crate">
- *   <SourceFile path="lib.rs" />
+ *   <SourceFile path="lib.rs" doc="My crate root." />
  *   <SourceFile path="models.rs" pub>
  *     <Declaration name="User" nameKind="struct" pub>
  *       struct <Name />;
@@ -169,40 +184,48 @@ export function SourceFile(props: SourceFileProps): Children {
     : props.path;
   const parentScope = useScope();
   const scopeParent =
-    parentScope instanceof RustCrateScope ||
-    parentScope instanceof RustModuleScope
-      ? parentScope
-      : undefined;
+    parentScope instanceof RustModuleScope ? parentScope : undefined;
 
-  if (scopeParent && isDirectStandaloneModulePath(props.path)) {
+  let scope: RustModuleScope;
+
+  if (scopeParent instanceof RustCrateScope && isCrateRootFile(props.path)) {
+    // Share the crate root's logical module scope directly for lib.rs / main.rs
+    scope = scopeParent;
+  } else if (
+    scopeParent &&
+    !(scopeParent instanceof RustCrateScope) &&
+    isModRootFile(props.path)
+  ) {
+    // Share the ModuleDirectory's logical module scope directly for mod.rs
+    scope = scopeParent;
+  } else if (scopeParent && isDirectStandaloneModulePath(props.path)) {
     const modName = getStandaloneModuleName(props.path);
-    scopeParent.addChildModule({
-      name: modName,
+    const acquired = scopeParent.acquireChildModule(modName, {
+      scopeName: fullPath,
       pub: props.pub,
       attributes: props.attributes,
+      refkey: props.refkey,
     });
-
-    if (props.refkey !== undefined) {
-      const modSym = createSymbol(
-        RustOutputSymbol,
-        modName,
-        scopeParent.types,
-        {
-          binder: scopeParent.binder ?? useBinder(),
-          refkeys: props.refkey,
-          symbolKind: "module",
-          ignoreNamePolicy: true,
-        },
-      );
-      applyVisibility(modSym, props.pub);
-    }
+    effect(() => {
+      acquired.update({
+        pub: props.pub,
+        attributes: props.attributes,
+        refkey: props.refkey,
+      });
+    });
+    applyVisibility(
+      [acquired.symbol, acquired.scope],
+      () => scopeParent.childModules.get(modName)?.pub,
+      { declaringModule: scopeParent, scope: scopeParent },
+    );
+    onCleanup(() => acquired.release());
+    scope = acquired.scope;
+  } else {
+    scope = createScope(RustModuleScope, fullPath, scopeParent, {
+      binder: scopeParent?.binder,
+      moduleSegments: moduleNameSegments(props.path),
+    });
   }
-
-  const scope = createScope(RustModuleScope, fullPath, scopeParent, {
-    binder: scopeParent?.binder,
-    moduleSegments: moduleNameSegments(props.path),
-  });
-  const declarationScope = getDeclarationScope(props.path, scopeParent, scope);
 
   const opts = useRustFormatOptions({
     printWidth: props.printWidth,
@@ -211,13 +234,22 @@ export function SourceFile(props: SourceFileProps): Children {
     insertFinalNewLine: props.insertFinalNewLine,
   });
 
-  const header =
-    props.headerComment !== undefined || props.header !== undefined ? (
-      <SourceFileHeader
-        header={props.header}
-        headerComment={props.headerComment}
-      />
-    ) : undefined;
+  const resolvedChildren = memo(() =>
+    childrenArray(() => props.children, { preserveFragments: true }),
+  );
+  const hasChildren = computed(() =>
+    resolvedChildren().some(
+      (child) =>
+        child !== undefined &&
+        child !== null &&
+        child !== false &&
+        child !== true &&
+        child !== "",
+    ),
+  );
+  const hasMods = computed(() => scope.childModules.size > 0);
+  const hasImports = computed(() => scope.imports.size > 0);
+  const hasDoc = computed(() => props.doc !== undefined);
 
   return (
     <CoreSourceFile
@@ -225,28 +257,44 @@ export function SourceFile(props: SourceFileProps): Children {
       filetype="rust"
       reference={Reference}
       {...opts}
-      header={header}
+      header={
+        props.headerComment !== undefined || props.header !== undefined ? (
+          <SourceFileHeader
+            header={props.header}
+            headerComment={props.headerComment}
+          />
+        ) : undefined
+      }
     >
       <Scope value={scope}>
-        <Show
-          when={Boolean(
-            declarationScope && declarationScope.childModules.size > 0,
+        <Show when={hasDoc.value}>
+          {memo(() =>
+            typeof props.doc === "string" ? (
+              <PrefixedLines text={props.doc} prefix="//!" />
+            ) : (
+              props.doc
+            ),
           )}
-        >
-          <ModDeclarations scope={declarationScope!} />
-          <Show when={scope.imports.size > 0 || props.children !== undefined}>
+          <Show when={hasMods.value || hasImports.value || hasChildren.value}>
             <hbr />
             <hbr />
           </Show>
         </Show>
-        <Show when={scope.imports.size > 0}>
+        <Show when={hasMods.value}>
+          <ModDeclarations scope={scope} />
+          <Show when={hasImports.value || hasChildren.value}>
+            <hbr />
+            <hbr />
+          </Show>
+        </Show>
+        <Show when={hasImports.value}>
           <UseStatements />
-          <Show when={props.children !== undefined}>
+          <Show when={hasChildren.value}>
             <hbr />
             <hbr />
           </Show>
         </Show>
-        {props.children}
+        {resolvedChildren}
       </Scope>
     </CoreSourceFile>
   );

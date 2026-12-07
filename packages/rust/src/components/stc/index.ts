@@ -8,6 +8,7 @@ export const CrateDirectory = stc(base.CrateDirectory);
 export const Declaration = stc(base.Declaration);
 export const LexicalScope = stc(base.LexicalScope);
 export const MemberDeclaration = stc(base.MemberDeclaration);
+export const MemberName = stc(base.MemberName);
 export const MemberScope = stc(base.MemberScope);
 export const ModDeclarations = stc(base.ModDeclarations);
 export const ModuleDirectory = stc(base.ModuleDirectory);

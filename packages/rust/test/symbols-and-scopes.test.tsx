@@ -1,4 +1,6 @@
 import {
+  Block,
+  code,
   createOutputBinder,
   createScope,
   createSymbol,
@@ -22,6 +24,7 @@ import {
   createFieldSymbol,
   createFunctionScope,
   createFunctionSymbol,
+  createGenericScope,
   createImplScope,
   createLexicalScope,
   createMemberScope,
@@ -30,6 +33,7 @@ import {
   createParameterSymbol,
   createStaticSymbol,
   createStructSymbol,
+  createTraitImplScope,
   createTraitScope,
   createTraitSymbol,
   createTypeAliasSymbol,
@@ -40,17 +44,21 @@ import {
   FunctionSymbol,
   isParameterDescriptor,
   LexicalScope,
+  MemberDeclaration,
+  MemberName,
   MemberScope,
   Name,
   NamedTypeSymbol,
   RustCrateScope,
   RustFunctionScope,
+  RustGenericScope,
   RustImplScope,
   RustLexicalScope,
   RustMemberScope,
   RustModuleScope,
   rustNameConflictResolver,
   RustOutputSymbol,
+  RustTraitImplScope,
   RustTraitScope,
   SourceFile,
   useRustCrateScope,
@@ -101,9 +109,17 @@ it("tracks reactive Rust properties and syncs them to symbol copies", () => {
   expect(fnSym.isInstanceMemberSymbol).toBe(false);
   expect(fnCopy.receiverType).toBeUndefined();
   expect(fnCopy.isUnsafe).toBe(true);
+
+  // Base RustOutputSymbol does not declare memberSpaces (only NamedTypeSymbol does)
+  expect(RustOutputSymbol.memberSpaces).toEqual([]);
+  expect(NamedTypeSymbol.memberSpaces).toEqual([
+    "fields",
+    "members",
+    "associated-types",
+  ]);
 });
 
-it("keeps RustFunctionScope as a lexical scope so parameter references resolve", () => {
+it("keeps RustFunctionScope as a lexical types/values scope and deconflicts parameter vs local collisions", () => {
   const paramRef = refkey();
   const typeParamRef = refkey();
   const localRef = refkey();
@@ -120,7 +136,8 @@ it("keeps RustFunctionScope as a lexical scope so parameter references resolve",
             refkeys: typeParamRef,
           });
           const param = createParameterSymbol("input", { refkeys: paramRef });
-          const local = createVariableSymbol("result", { refkeys: localRef });
+          // Local variable with the same name shares `values` namespace -> deconflicted
+          const local = createVariableSymbol("input", { refkeys: localRef });
           return (
             <>
               fn greet&lt;{typeParam.name}&gt;({param.name}: {typeParamRef})
@@ -128,8 +145,7 @@ it("keeps RustFunctionScope as a lexical scope so parameter references resolve",
               <hbr />
               {"    "}let {local.name} = {paramRef};
               <hbr />
-              {"    "}
-              {localRef}
+              {"    "}({paramRef}, {localRef})
               <hbr />
               {"}"}
             </>
@@ -140,24 +156,26 @@ it("keeps RustFunctionScope as a lexical scope so parameter references resolve",
   }
 
   expect(
-    <Output>
+    <Output nameConflictResolver={rustNameConflictResolver}>
       <SourceFile path="lib.rs">
         <FunctionDemo />
       </SourceFile>
     </Output>,
   ).toRenderTo(`
     fn greet<T>(input: T) {
-        let result = input;
-        result
+        let input_2 = input;
+        (input, input_2)
     }
   `);
 
   expect(capturedFnScope).toBeInstanceOf(RustFunctionScope);
   expect(capturedFnScope!.isMemberScope).toBe(false);
   expect(capturedFnScope!.ownerSymbol).toBeUndefined();
+  expect(RustLexicalScope.declarationSpaces).toEqual(["types", "values"]);
+  expect(RustFunctionScope.declarationSpaces).toEqual(["types", "values"]);
 });
 
-it("creates all symbol kinds in their expected declaration and member spaces", () => {
+it("creates all symbol kinds in their expected declaration and member spaces including local items and trait impls", () => {
   const binder = createOutputBinder();
   let verified = false;
 
@@ -167,9 +185,10 @@ it("creates all symbol kinds in their expected declaration and member spaces", (
     return (
       <SourceFile path="lib.rs">
         {() => {
+          // lib.rs shares the crate root scope directly
           const modScope = useRustModuleScope();
-          expect(modScope).toBeInstanceOf(RustModuleScope);
-          expect(useRustScope()).toBe(modScope);
+          expect(modScope).toBe(crateScope);
+          expect(useRustScope()).toBe(crateScope);
 
           const structSym = createStructSymbol("User", { pub: true });
           const enumSym = createEnumSymbol("Role", { pub: "crate" });
@@ -199,23 +218,34 @@ it("creates all symbol kinds in their expected declaration and member spaces", (
 
           const implScope = createImplScope(structSym, modScope);
           const traitScope = createTraitScope(traitSym, modScope);
+          const genericScope = createGenericScope("User generics", modScope);
+          const traitImplA = createTraitImplScope(structSym, modScope, {
+            traitSymbol: traitSym,
+          });
+          const traitImplB = createTraitImplScope(structSym, modScope);
           expect(implScope).toBeInstanceOf(RustImplScope);
           expect(implScope).toBeInstanceOf(RustMemberScope);
           expect(implScope.isMemberScope).toBe(true);
           expect(RustImplScope.declarationSpaces).toEqual([]);
           expect(traitScope).toBeInstanceOf(RustTraitScope);
           expect(traitScope.isMemberScope).toBe(true);
-          expect(RustTraitScope.declarationSpaces).toEqual([]);
+          expect(genericScope).toBeInstanceOf(RustGenericScope);
+          expect(traitImplA).toBeInstanceOf(RustTraitImplScope);
 
           return (
             <>
+              <Scope value={genericScope}>
+                {() => {
+                  const tp = createTypeParameterSymbol("T");
+                  expect(genericScope.types.has(tp)).toBe(true);
+                  return null;
+                }}
+              </Scope>
               <MemberScope ownerSymbol={structSym}>
                 {() => {
                   const field = createFieldSymbol("name", { pub: true });
-                  const tp = createTypeParameterSymbol("T");
                   expect(structSym.fields.has(field)).toBe(true);
                   expect(field.isInstanceMemberSymbol).toBe(true);
-                  expect(structSym.typeParameters.has(tp)).toBe(true);
                   return null;
                 }}
               </MemberScope>
@@ -229,7 +259,7 @@ it("creates all symbol kinds in their expected declaration and member spaces", (
               </MemberScope>
               <MemberScope value={implScope}>
                 {() => {
-                  const method = createMethodSymbol("greet", {
+                  const method = createMethodSymbol("fmt", {
                     pub: true,
                     receiverType: "&self",
                   });
@@ -244,11 +274,40 @@ it("creates all symbol kinds in their expected declaration and member spaces", (
                   return null;
                 }}
               </MemberScope>
+              {/* Multiple trait impl blocks with `fmt` do not collide with inherent `fmt` */}
+              <Scope value={traitImplA}>
+                {() => {
+                  const mA = createMethodSymbol("fmt", {
+                    receiverType: "&self",
+                  });
+                  const atA = createAssociatedTypeSymbol("Output");
+                  expect(mA.name).toBe("fmt");
+                  expect(traitImplA.values.has(mA)).toBe(true);
+                  expect(traitImplA.types.has(atA)).toBe(true);
+                  return null;
+                }}
+              </Scope>
+              <Scope value={traitImplB}>
+                {() => {
+                  const mB = createMethodSymbol("fmt", {
+                    receiverType: "&self",
+                  });
+                  expect(mB.name).toBe("fmt");
+                  expect(traitImplB.values.has(mB)).toBe(true);
+                  return null;
+                }}
+              </Scope>
               <LexicalScope>
                 {() => {
                   const local = createVariableSymbol("tmp");
+                  const localStruct = createStructSymbol("LocalHelper");
+                  const localFn = createFunctionSymbol("helper");
+                  const localConst = createConstSymbol("LIMIT");
                   const lex = useRustScope() as RustLexicalScope;
-                  expect(lex.localVariables.has(local)).toBe(true);
+                  expect(lex.values.has(local)).toBe(true);
+                  expect(lex.types.has(localStruct)).toBe(true);
+                  expect(lex.values.has(localFn)).toBe(true);
+                  expect(lex.values.has(localConst)).toBe(true);
                   verified = true;
                   return null;
                 }}
@@ -261,8 +320,8 @@ it("creates all symbol kinds in their expected declaration and member spaces", (
   }
 
   expect(
-    <Output>
-      <CrateDirectory name="demo">
+    <Output nameConflictResolver={rustNameConflictResolver}>
+      <CrateDirectory name="demo" srcDir={null} includeCargoToml={false}>
         <CheckFactories />
       </CrateDirectory>
     </Output>,
@@ -276,7 +335,7 @@ it("creates all symbol kinds in their expected declaration and member spaces", (
   ).toBeInstanceOf(RustModuleScope);
   expect(
     createMemberScope(
-      createSymbol(RustOutputSymbol, "S", undefined, { binder }),
+      createSymbol(NamedTypeSymbol, "S", undefined, "struct", { binder }),
       undefined,
       { binder },
     ),
@@ -292,7 +351,7 @@ it("creates all symbol kinds in their expected declaration and member spaces", (
 it("validates ParameterDescriptor values with isParameterDescriptor", () => {
   expect(isParameterDescriptor({ name: "x", type: "i32" })).toBe(true);
   expect(
-    isParameterDescriptor({ name: "buf", mutable: true, refType: "&mut" }),
+    isParameterDescriptor({ name: "buf", mutable: true, pattern: "(a, b)" }),
   ).toBe(true);
   expect(isParameterDescriptor({ type: "i32" })).toBe(false);
   expect(isParameterDescriptor(null)).toBe(false);
@@ -356,6 +415,50 @@ it("keeps struct field names separate from getter methods of the same name", () 
 
   expect(fieldName).toBe("name");
   expect(methodName).toBe("name");
+});
+
+it("renders doc and attributes in canonical Rust order before pub on Declaration and MemberDeclaration", () => {
+  function Demo() {
+    const structSym = createStructSymbol("User", { pub: true });
+    return (
+      <Declaration
+        symbol={structSym}
+        doc={code`/// Represents a ${<Name />}.`}
+        attributes={[code`#[derive(Debug, Clone)]`]}
+      >
+        struct <Name />{" "}
+        <Block>
+          <MemberScope ownerSymbol={structSym}>
+            <MemberDeclaration
+              name="id"
+              nameKind="field"
+              pub
+              doc={code`/// Identifier field ${<MemberName />}.`}
+              attributes={[code`#[serde(rename = "user_id")]`]}
+            >
+              <MemberName />: u64,
+            </MemberDeclaration>
+          </MemberScope>
+        </Block>
+      </Declaration>
+    );
+  }
+
+  expect(
+    <Output>
+      <SourceFile path="lib.rs">
+        <Demo />
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    /// Represents a User.
+    #[derive(Debug, Clone)]
+    pub struct User {
+        /// Identifier field id.
+        #[serde(rename = "user_id")]
+        pub id: u64,
+    }
+  `);
 });
 
 it("cleans up inline Declaration symbols on unmount so survivors reclaim plain names", () => {

@@ -15,7 +15,7 @@ export interface ParameterDescriptor {
   readonly name: string | Namekey;
 
   /**
-   * The parameter type expression.
+   * The parameter type expression (e.g., `"&str"`, `"&mut Vec<u8>"`, or a refkey).
    */
   readonly type?: Children;
 
@@ -36,9 +36,10 @@ export interface ParameterDescriptor {
   readonly mutable?: boolean;
 
   /**
-   * Optional reference modifier prefix for the parameter type (`&` or `&mut`).
+   * Optional custom binding pattern (e.g., `"(a, b)"`) replacing the default
+   * identifier binding.
    */
-  readonly refType?: "&" | "&mut";
+  readonly pattern?: Children;
 }
 
 /**

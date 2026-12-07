@@ -26,14 +26,17 @@ export interface NamedTypeSymbolOptions extends RustOutputSymbolOptions {}
 
 /**
  * Symbol representing a named Rust type declaration (`struct`, `enum`, `trait`,
- * or `type` alias), with dedicated member spaces for members and type parameters.
+ * or `type` alias), with dedicated member spaces for fields, members (methods,
+ * variants, associated constants), and associated types.
+ *
+ * Generic type parameters are lexical (scoped in {@link RustGenericScope})
+ * rather than member symbols on `NamedTypeSymbol`.
  */
 export class NamedTypeSymbol extends RustOutputSymbol {
   public static readonly memberSpaces: readonly string[] = [
     "fields",
     "members",
     "associated-types",
-    "type-parameters",
   ];
 
   #typeKind: NamedTypeKind;
@@ -68,10 +71,27 @@ export class NamedTypeSymbol extends RustOutputSymbol {
   }
 
   /**
-   * Member space holding generic type parameters declared on this type.
+   * Member space holding struct fields owned by this type. Separated from
+   * `members` so Rust structs can define a field and getter method with the
+   * same name without colliding.
    */
-  get typeParameters(): OutputSpace {
-    return this.memberSpaceFor("type-parameters")!;
+  get fields(): OutputSpace {
+    return this.memberSpaceFor("fields")!;
+  }
+
+  /**
+   * Member space holding enum variants, inherent methods, associated functions,
+   * and associated constants owned by this type.
+   */
+  get members(): OutputSpace {
+    return this.memberSpaceFor("members")!;
+  }
+
+  /**
+   * Member space holding associated types declared on a trait or type.
+   */
+  get associatedTypes(): OutputSpace {
+    return this.memberSpaceFor("associated-types")!;
   }
 
   override copy(): NamedTypeSymbol {

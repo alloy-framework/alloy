@@ -14,13 +14,57 @@ import {
 
 import { isPreludeItem } from "../builtins/prelude.js";
 import { useCrateContext } from "../context/crate-context.jsx";
+import { escapeRustIdentifier } from "../name-policy.js";
 import { useRustScope } from "../scopes/contexts.js";
 import { RustCrateScope } from "../scopes/rust-crate-scope.js";
+import { RustGenericScope } from "../scopes/rust-generic-scope.js";
 import { RustLexicalScope } from "../scopes/rust-lexical-scope.js";
 import { RustModuleScope } from "../scopes/rust-module-scope.js";
 import type { RustScopeBase } from "../scopes/rust-scope.js";
+import { RustTraitImplScope } from "../scopes/rust-trait-impl-scope.js";
 import { NamedTypeSymbol } from "./named-type-symbol.js";
-import { RustOutputSymbol, type RustVisibility } from "./rust-output-symbol.js";
+import {
+  RustOutputSymbol,
+  type RustSymbolKind,
+  type RustVisibility,
+} from "./rust-output-symbol.js";
+
+const TYPE_NAMESPACE_KINDS = new Set<RustSymbolKind>([
+  "struct",
+  "enum",
+  "trait",
+  "type-alias",
+  "module",
+  "type-parameter",
+]);
+
+function isTypeNamespaceSymbol(symbol: RustOutputSymbol): boolean {
+  if (TYPE_NAMESPACE_KINDS.has(symbol.symbolKind)) {
+    return true;
+  }
+  return symbol.spaces.some((space) => space.key === "types");
+}
+
+function isTypePosition(symbol: RustOutputSymbol): boolean {
+  return (
+    !symbol.hasTypeSymbol &&
+    (symbol instanceof NamedTypeSymbol ||
+      symbol.symbolKind === "struct" ||
+      symbol.symbolKind === "enum" ||
+      symbol.symbolKind === "trait" ||
+      symbol.symbolKind === "type-alias")
+  );
+}
+
+/**
+ * Convert a Cargo crate package name (e.g., `"my-lib"`) into its Rust path
+ * identifier (e.g., `"my_lib"`).
+ *
+ * @internal
+ */
+export function toRustCrateIdent(crateName: string): string {
+  return escapeRustIdentifier(crateName.replace(/-/g, "_"));
+}
 
 /**
  * Resolve a Rust refkey in the current scope, registering any required `use`
@@ -72,78 +116,124 @@ export function ref(
     const isSameCrate = !isExternalCrate;
 
     // Only skip `use` generation for prelude items when the symbol comes from a
-    // Rust built-in crate (`std`/`core`/`alloc`) AND its module path belongs to
-    // the active edition's prelude (so `anyhow::Result`, `std::io::Result`, and
-    // local shadows still generate `use` imports and Cargo dependencies).
+    // Rust built-in crate (`std`/`core`) AND its module path belongs to the
+    // active edition's prelude (so `anyhow::Result`, `std::io::Result`,
+    // `core::boxed::Box`, `std::result::sub::Result`, and local shadows still
+    // generate `use` imports and Cargo dependencies).
     const skipPreludeImport =
       isExternalCrate &&
       targetCrate.builtin &&
-      isPreludeItem(declarationName, targetSegments, crateContext?.edition);
+      isPreludeItem(
+        declarationName,
+        targetSegments,
+        crateContext?.edition,
+        targetCrate.name,
+      );
 
     let localSymbol: RustOutputSymbol | undefined;
+    let qualifiedPreludePrefix: string | undefined;
 
-    if (!skipPreludeImport) {
-      if (isExternalCrate) {
-        if (
-          !isVisibleFrom(
-            lexicalDeclaration.visibility,
-            targetModule instanceof RustModuleScope ? targetModule : undefined,
-            currentModuleScope,
-            false,
-            targetCrate.builtin,
-          )
-        ) {
-          throw new Error(
-            `Cannot reference non-public symbol '${declarationName}' from external crate '${targetCrate.name}'.`,
-          );
-        }
-
-        const externalCratePath = buildModulePath(
-          targetCrate.name,
+    if (skipPreludeImport) {
+      const isTypeNs = isTypeNamespaceSymbol(lexicalDeclaration);
+      if (
+        isPreludeNameShadowed(
+          declarationName,
+          isTypeNs,
+          currentScope,
+          currentModuleScope,
+          lexicalDeclaration,
+        )
+      ) {
+        qualifiedPreludePrefix = buildModulePath(
+          toRustCrateIdent(targetCrate.name),
           targetModule instanceof RustModuleScope ? targetModule : undefined,
         );
+      }
+    } else if (isExternalCrate) {
+      const resolvedTargetModule =
+        targetModule instanceof RustModuleScope ? targetModule : undefined;
+
+      const ancestorCheck = checkAncestorModuleVisibility(
+        resolvedTargetModule,
+        currentModuleScope,
+        false,
+        targetCrate.builtin,
+      );
+      if (!ancestorCheck.visible) {
+        throw new Error(
+          `Cannot reference symbol '${declarationName}' through non-public module '${ancestorCheck.blockedModule!.name}' in external crate '${targetCrate.name}'.`,
+        );
+      }
+
+      if (
+        !isVisibleFrom(
+          lexicalDeclaration.visibility,
+          resolvedTargetModule,
+          currentModuleScope,
+          false,
+          targetCrate.builtin,
+        )
+      ) {
+        throw new Error(
+          `Cannot reference non-public symbol '${declarationName}' from external crate '${targetCrate.name}'.`,
+        );
+      }
+
+      const externalCratePath = buildModulePath(
+        toRustCrateIdent(targetCrate.name),
+        resolvedTargetModule,
+      );
+      localSymbol = untrack(() =>
+        currentModuleScope.addUse(externalCratePath, lexicalDeclaration),
+      );
+      onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
+
+      if (sourceCrate instanceof RustCrateScope && !targetCrate.builtin) {
+        const depSpec = targetCrate.version ?? "*";
+        untrack(() => sourceCrate.addDependency(targetCrate.name, depSpec));
+        onCleanup(() =>
+          sourceCrate.removeDependency(targetCrate.name, depSpec),
+        );
+      }
+    } else if (
+      isSameCrate &&
+      targetModule instanceof RustModuleScope &&
+      targetModule !== currentModuleScope
+    ) {
+      const currentSegments = getModulePathSegments(currentModuleScope);
+
+      const ancestorCheck = checkAncestorModuleVisibility(
+        targetModule,
+        currentModuleScope,
+        true,
+        false,
+      );
+      if (!ancestorCheck.visible) {
+        throw new Error(
+          `Cannot reference symbol '${declarationName}' through private or restricted module '${ancestorCheck.blockedModule!.name}' from module '${currentModuleScope.name}'.`,
+        );
+      }
+
+      if (
+        !isVisibleFrom(
+          lexicalDeclaration.visibility,
+          targetModule,
+          currentModuleScope,
+          true,
+          false,
+        )
+      ) {
+        throw new Error(
+          `Cannot reference private or restricted symbol '${declarationName}' from module '${currentModuleScope.name}'.`,
+        );
+      }
+
+      if (!arraysEqual(targetSegments, currentSegments)) {
+        const sameCratePath = buildModulePath("crate", targetModule);
         localSymbol = untrack(() =>
-          currentModuleScope.addUse(externalCratePath, lexicalDeclaration),
+          currentModuleScope.addUse(sameCratePath, lexicalDeclaration),
         );
         onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
-
-        if (sourceCrate instanceof RustCrateScope && !targetCrate.builtin) {
-          sourceCrate.addDependency(
-            targetCrate.name,
-            targetCrate.version ?? "*",
-          );
-        }
-      } else if (
-        isSameCrate &&
-        ((targetModule instanceof RustModuleScope &&
-          targetModule !== currentModuleScope) ||
-          declarationScope instanceof RustCrateScope)
-      ) {
-        const currentSegments = getModulePathSegments(currentModuleScope);
-        const resolvedTargetModule =
-          targetModule instanceof RustModuleScope ? targetModule : undefined;
-
-        if (
-          !isVisibleFrom(
-            lexicalDeclaration.visibility,
-            resolvedTargetModule,
-            currentModuleScope,
-            true,
-            false,
-          )
-        ) {
-          throw new Error(
-            `Cannot reference private or restricted symbol '${declarationName}' from module '${currentModuleScope.name}'.`,
-          );
-        }
-
-        if (!arraysEqual(targetSegments, currentSegments)) {
-          const sameCratePath = buildModulePath("crate", resolvedTargetModule);
-          localSymbol = untrack(() =>
-            currentModuleScope.addUse(sameCratePath, lexicalDeclaration),
-          );
-          onCleanup(() => currentModuleScope.removeUse(lexicalDeclaration));
-        }
       }
     }
 
@@ -153,12 +243,42 @@ export function ref(
     return [
       buildReferenceChildren(
         commonScope,
+        lexicalDeclaration,
         localSymbol ?? lexicalDeclaration,
         memberPath,
+        qualifiedPreludePrefix,
       ),
       emittedSymbol,
     ];
   });
+}
+
+function isPreludeNameShadowed(
+  name: string,
+  isTypeNs: boolean,
+  currentScope: RustScopeBase,
+  currentModuleScope: RustModuleScope,
+  targetSymbol: RustOutputSymbol,
+): boolean {
+  const spaceKey = isTypeNs ? "types" : "values";
+  let cursor: RustScopeBase | undefined = currentScope;
+
+  while (cursor) {
+    const space = cursor.spaceFor(spaceKey);
+    if (space) {
+      for (const sym of space) {
+        if (sym !== targetSymbol && sym.name === name) {
+          return true;
+        }
+      }
+    }
+    if (cursor === currentModuleScope) {
+      break;
+    }
+    cursor = cursor.parent as RustScopeBase | undefined;
+  }
+
+  return currentModuleScope.hasExplicitUseName(name);
 }
 
 function validateSymbolReachable(
@@ -166,7 +286,11 @@ function validateSymbolReachable(
   symbol: RustOutputSymbol,
 ): void {
   for (const scope of pathDown) {
-    if (scope instanceof RustLexicalScope) {
+    if (
+      scope instanceof RustLexicalScope ||
+      scope instanceof RustGenericScope ||
+      scope instanceof RustTraitImplScope
+    ) {
       throw new Error(
         `Cannot reference local symbol '${symbol.name}' outside its enclosing lexical scope.`,
       );
@@ -190,6 +314,13 @@ const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
         throw new Error(`${member.name} is not a member of ${owner.name}.`);
       }
 
+      // Struct fields require a value/instance receiver, never a bare type.
+      if (member.symbolKind === "field" && isTypePosition(owner)) {
+        throw new Error(
+          `Cannot access field '${member.name}' on type '${owner.name}' without an instance value.`,
+        );
+      }
+
       // Enum variants and trait items inherit their enclosing type's visibility.
       const inheritsOwnerVisibility =
         member.symbolKind === "variant" ||
@@ -205,12 +336,8 @@ const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
         const refModule = refScope?.enclosingModule;
         const refCrate = refScope?.enclosingCrate;
 
-        const hasOwnerContainer =
-          ownerModule instanceof RustModuleScope ||
-          ownerScope instanceof RustCrateScope;
-
         if (
-          hasOwnerContainer &&
+          ownerModule instanceof RustModuleScope &&
           refModule instanceof RustModuleScope &&
           ownerModule !== refModule
         ) {
@@ -218,7 +345,7 @@ const memberResolver: MemberResolver<RustScopeBase, RustOutputSymbol> =
             ownerCrate instanceof RustCrateScope && ownerCrate !== refCrate;
           const visible = isVisibleFrom(
             member.visibility,
-            ownerModule instanceof RustModuleScope ? ownerModule : undefined,
+            ownerModule,
             refModule,
             !isExternalCrate,
             ownerCrate instanceof RustCrateScope ? ownerCrate.builtin : false,
@@ -254,35 +381,80 @@ function SymbolName(props: SymbolNameProps): Children {
 
 function buildReferenceChildren(
   commonScope: RustScopeBase | undefined,
+  lexicalDeclaration: RustOutputSymbol,
   renderedDeclaration: RustOutputSymbol,
   memberPath: RustOutputSymbol[],
+  qualifiedPreludePrefix?: string,
 ): Children {
-  const base =
-    commonScope && commonScope.isMemberScope ? (
-      renderedDeclaration.isInstanceMemberSymbol ? (
+  let base: Children;
+
+  if (qualifiedPreludePrefix !== undefined) {
+    base = (
+      <>
+        {qualifiedPreludePrefix}::
+        <SymbolName symbol={renderedDeclaration} />
+      </>
+    );
+  } else if (renderedDeclaration.symbolKind === "type-parameter") {
+    base = <SymbolName symbol={renderedDeclaration} />;
+  } else if (commonScope && commonScope.isMemberScope) {
+    if (renderedDeclaration.isInstanceMemberSymbol) {
+      base = (
         <>
           self.
           <SymbolName symbol={renderedDeclaration} />
         </>
-      ) : (
+      );
+    } else {
+      base = (
         <>
-          <SymbolName symbol={commonScope.ownerSymbol!} />
-          ::
+          Self::
           <SymbolName symbol={renderedDeclaration} />
         </>
-      )
-    ) : (
-      <SymbolName symbol={renderedDeclaration} />
-    );
+      );
+    }
+  } else if (
+    commonScope instanceof RustTraitImplScope &&
+    (renderedDeclaration.symbolKind === "method" ||
+      renderedDeclaration.symbolKind === "associated-type" ||
+      renderedDeclaration.symbolKind === "const")
+  ) {
+    if (renderedDeclaration.isInstanceMemberSymbol) {
+      base = (
+        <>
+          self.
+          <SymbolName symbol={renderedDeclaration} />
+        </>
+      );
+    } else {
+      base = (
+        <>
+          Self::
+          <SymbolName symbol={renderedDeclaration} />
+        </>
+      );
+    }
+  } else {
+    base = <SymbolName symbol={renderedDeclaration} />;
+  }
+
+  const indexedMembers = memberPath.map((member, index) => ({
+    member,
+    prev: index === 0 ? lexicalDeclaration : memberPath[index - 1],
+  }));
 
   return (
     <>
       {base}
-      <For each={memberPath} joiner="">
-        {(member) => (
+      <For each={indexedMembers} joiner="">
+        {(entry) => (
           <>
-            {member.isInstanceMemberSymbol ? "." : "::"}
-            <SymbolName symbol={member} />
+            {isTypePosition(entry.prev)
+              ? "::"
+              : entry.member.isInstanceMemberSymbol
+                ? "."
+                : "::"}
+            <SymbolName symbol={entry.member} />
           </>
         )}
       </For>
@@ -290,9 +462,75 @@ function buildReferenceChildren(
   );
 }
 
+function getModuleChain(scope: RustScopeBase | undefined): RustModuleScope[] {
+  const chain: RustModuleScope[] = [];
+  let current: RustScopeBase | undefined = scope?.enclosingModule;
+
+  while (current && !(current instanceof RustCrateScope)) {
+    if (current instanceof RustModuleScope) {
+      chain.push(current);
+    }
+    current = current.parent as RustScopeBase | undefined;
+  }
+
+  chain.reverse();
+  return chain;
+}
+
+/**
+ * Verify that every module along the path to `targetModule` (from the common
+ * ancestor for same-crate references, or from the crate root for cross-crate
+ * references) is visible from `currentModule`.
+ *
+ * @internal
+ */
+export function checkAncestorModuleVisibility(
+  targetModule: RustModuleScope | undefined,
+  currentModule: RustModuleScope,
+  sameCrate: boolean,
+  targetIsBuiltinCrate = false,
+): { visible: boolean; blockedModule?: RustModuleScope } {
+  const targetChain = getModuleChain(targetModule);
+  if (targetChain.length === 0) {
+    return { visible: true };
+  }
+
+  let startIndex = 0;
+  if (sameCrate) {
+    const currentChain = getModuleChain(currentModule);
+    while (
+      startIndex < targetChain.length &&
+      startIndex < currentChain.length &&
+      targetChain[startIndex] === currentChain[startIndex]
+    ) {
+      startIndex++;
+    }
+  }
+
+  for (let i = startIndex; i < targetChain.length; i++) {
+    const mod = targetChain[i];
+    const declaringParent = mod.parent;
+    if (
+      !isVisibleFrom(
+        mod.visibility,
+        declaringParent,
+        currentModule,
+        sameCrate,
+        targetIsBuiltinCrate,
+      )
+    ) {
+      return { visible: false, blockedModule: mod };
+    }
+  }
+
+  return { visible: true };
+}
+
 /**
  * Determine whether a Rust item with `visibility` declared in `targetModule`
  * is visible from `currentModule`.
+ *
+ * @internal
  */
 export function isVisibleFrom(
   visibility: RustVisibility,
@@ -333,10 +571,19 @@ export function isVisibleFrom(
   return false;
 }
 
-function parseVisibilityPathSegments(
+/**
+ * Parse a `pub(in <path>)` target path into crate-relative unescaped module
+ * segments relative to `declSegments`.
+ *
+ * @internal
+ */
+export function parseVisibilityPathSegments(
   rawPath: string,
-  declSegments: string[],
+  declSegments: readonly string[],
 ): string[] {
+  const unescape = (segment: string) =>
+    segment.startsWith("r#") ? segment.slice(2) : segment;
+
   if (rawPath === "crate") {
     return [];
   }
@@ -344,7 +591,8 @@ function parseVisibilityPathSegments(
     return rawPath
       .slice("crate::".length)
       .split("::")
-      .filter((segment) => segment.length > 0);
+      .filter((segment) => segment.length > 0)
+      .map(unescape);
   }
   if (rawPath === "self") {
     return [...declSegments];
@@ -355,11 +603,15 @@ function parseVisibilityPathSegments(
       ...rawPath
         .slice("self::".length)
         .split("::")
-        .filter((segment) => segment.length > 0),
+        .filter((segment) => segment.length > 0)
+        .map(unescape),
     ];
   }
   if (rawPath === "super" || rawPath.startsWith("super::")) {
-    const parts = rawPath.split("::").filter((segment) => segment.length > 0);
+    const parts = rawPath
+      .split("::")
+      .filter((segment) => segment.length > 0)
+      .map(unescape);
     let superCount = 0;
     while (superCount < parts.length && parts[superCount] === "super") {
       superCount++;
@@ -370,10 +622,22 @@ function parseVisibilityPathSegments(
     );
     return [...base, ...parts.slice(superCount)];
   }
-  return rawPath.split("::").filter((segment) => segment.length > 0);
+  return rawPath
+    .split("::")
+    .filter((segment) => segment.length > 0)
+    .map(unescape);
 }
 
-function isSameOrDescendant(candidate: string[], ancestor: string[]): boolean {
+/**
+ * Check whether `candidate` is the same module path as `ancestor` or a
+ * descendant of `ancestor`.
+ *
+ * @internal
+ */
+export function isSameOrDescendant(
+  candidate: readonly string[],
+  ancestor: readonly string[],
+): boolean {
   if (candidate.length < ancestor.length) {
     return false;
   }
@@ -385,7 +649,10 @@ function isSameOrDescendant(candidate: string[], ancestor: string[]): boolean {
   return true;
 }
 
-function arraysEqual(left: string[], right: string[]): boolean {
+function arraysEqual(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
   if (left.length !== right.length) {
     return false;
   }
@@ -398,23 +665,15 @@ function arraysEqual(left: string[], right: string[]): boolean {
 }
 
 /**
- * Return the full crate-relative module path segments for a Rust scope by
+ * Return the full crate-relative raw module path segments for a Rust scope by
  * walking its ancestor `RustModuleScope` chain up to the enclosing crate.
+ *
+ * @internal
  */
 export function getModulePathSegments(
   scope: RustScopeBase | undefined,
 ): string[] {
-  const moduleChain: RustModuleScope[] = [];
-  let current: RustScopeBase | undefined = scope?.enclosingModule;
-
-  while (current && !(current instanceof RustCrateScope)) {
-    if (current instanceof RustModuleScope) {
-      moduleChain.push(current);
-    }
-    current = current.parent as RustScopeBase | undefined;
-  }
-
-  moduleChain.reverse();
+  const moduleChain = getModuleChain(scope);
 
   const segments: string[] = [];
   for (const modScope of moduleChain) {
@@ -427,38 +686,26 @@ export function getModulePathSegments(
 }
 
 /**
- * Build a full Rust module path (`prefix::a::b`) from `scope`'s complete
- * crate-relative module ancestor chain.
+ * Build a full escaped Rust module path (`prefix::a::r#type`) from `scope`'s
+ * complete crate-relative module ancestor chain.
+ *
+ * @internal
  */
 export function buildModulePath(
   prefix: string,
   scope: RustScopeBase | undefined,
 ): string {
-  const segments = getModulePathSegments(scope);
+  const segments = getModulePathSegments(scope).map((segment) =>
+    escapeRustIdentifier(segment),
+  );
   return [prefix, ...segments].join("::");
 }
 
 /**
- * Build a Rust `use` path from an ordered list of scopes (such as
- * `ResolutionResult.fullSymbolPath`).
- */
-export function buildUsePath(prefix: string, scopes: RustScopeBase[]): string {
-  const moduleSegments: string[] = [];
-
-  for (const scope of scopes) {
-    if (scope instanceof RustModuleScope) {
-      const modSegments =
-        scope.moduleSegments ?? moduleNameSegments(scope.name);
-      moduleSegments.push(...modSegments);
-    }
-  }
-
-  return [prefix, ...moduleSegments].join("::");
-}
-
-/**
- * Compute the full `crate::...` module path targeted by a resolved refkey,
- * used for `pub(in ...)` visibility targets.
+ * Compute the full escaped `crate::...` module path targeted by a resolved
+ * refkey, used for `pub(in ...)` visibility targets.
+ *
+ * @internal
  */
 export function resolveRefkeyModulePath(
   result: ResolutionResult<RustScopeBase, RustOutputSymbol>,
@@ -467,8 +714,12 @@ export function resolveRefkeyModulePath(
   const declScope = decl.scope as RustScopeBase | undefined;
 
   if (decl.symbolKind === "module") {
-    const parentSegments = getModulePathSegments(declScope);
-    const modSegments = moduleNameSegments(decl.name);
+    const parentSegments = getModulePathSegments(declScope).map((s) =>
+      escapeRustIdentifier(s),
+    );
+    const modSegments = moduleNameSegments(decl.name).map((s) =>
+      escapeRustIdentifier(s),
+    );
     return ["crate", ...parentSegments, ...modSegments].join("::");
   }
 
@@ -477,18 +728,28 @@ export function resolveRefkeyModulePath(
 
 /**
  * Split and normalize a module scope name or source file path into Rust module
- * identifier segments, stripping `.rs` extensions and module-root filenames
- * (`lib`, `main`, `mod`).
+ * segments. Only discards a terminal root filename (`lib.rs`, `main.rs`,
+ * `mod.rs`) before stripping `.rs`, preserving directory modules named `"lib"`,
+ * `"mod"`, or `"main"`.
+ *
+ * @internal
  */
-export function moduleNameSegments(moduleName: string): string[] {
-  return moduleName
+export function moduleNameSegments(modulePath: string): string[] {
+  const rawSegments = modulePath
     .split("/")
     .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0)
-    .map((segment) =>
-      segment.endsWith(".rs") ? segment.slice(0, -3) : segment,
-    )
-    .filter(
-      (segment) => segment !== "mod" && segment !== "lib" && segment !== "main",
-    );
+    .filter((segment) => segment.length > 0 && segment !== ".");
+
+  if (rawSegments.length === 0) {
+    return [];
+  }
+
+  const last = rawSegments[rawSegments.length - 1];
+  if (last === "lib.rs" || last === "main.rs" || last === "mod.rs") {
+    rawSegments.pop();
+  } else if (last.endsWith(".rs")) {
+    rawSegments[rawSegments.length - 1] = last.slice(0, -3);
+  }
+
+  return rawSegments;
 }

@@ -1,6 +1,6 @@
 import type { OutputScopeOptions, OutputSpace } from "@alloy-js/core";
 
-import type { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
+import type { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
 import { RustScopeBase } from "./rust-scope.js";
 
 /**
@@ -14,16 +14,17 @@ export interface RustMemberScopeOptions extends OutputScopeOptions {
 }
 
 /**
- * Member scope tied to an owning {@link RustOutputSymbol}.
+ * Member scope tied to an owning {@link NamedTypeSymbol}.
  *
  * Overrides `declarationSpaces` to empty so all member declarations are routed
- * into the owner symbol's member spaces rather than scope-level spaces.
+ * into the owner symbol's member spaces (`fields`, `members`,
+ * `associated-types`) rather than scope-level spaces.
  */
 export class RustMemberScope extends RustScopeBase {
   public static readonly declarationSpaces: readonly string[] = [];
 
   constructor(
-    ownerSymbol: RustOutputSymbol,
+    ownerSymbol: NamedTypeSymbol,
     parent: RustScopeBase | undefined,
     options: RustMemberScopeOptions = {},
   ) {
@@ -34,8 +35,8 @@ export class RustMemberScope extends RustScopeBase {
     });
   }
 
-  override get ownerSymbol(): RustOutputSymbol {
-    return super.ownerSymbol as RustOutputSymbol;
+  override get ownerSymbol(): NamedTypeSymbol {
+    return super.ownerSymbol as NamedTypeSymbol;
   }
 
   /**

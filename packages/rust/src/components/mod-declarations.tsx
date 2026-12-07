@@ -1,6 +1,6 @@
 import { code, For, memo, Show, type Children } from "@alloy-js/core";
 
-import type { RustCrateScope } from "../scopes/rust-crate-scope.js";
+import { escapeRustIdentifier } from "../name-policy.js";
 import type { RustModuleScope } from "../scopes/rust-module-scope.js";
 import { VisibilityPrefix, type RustVisibilityProps } from "./visibility.jsx";
 
@@ -17,7 +17,7 @@ export interface ModDeclarationsProps {
    * The crate or module scope whose registered child modules should be emitted
    * as sorted `mod <name>;` declarations.
    */
-  scope: RustCrateScope | RustModuleScope;
+  scope: RustModuleScope;
 }
 
 function ModDeclarationLine(props: ModDeclarationLineProps): Children {
@@ -30,14 +30,15 @@ function ModDeclarationLine(props: ModDeclarationLineProps): Children {
         <hbr />
       </Show>
       <VisibilityPrefix pub={props.pub} />
-      {code`mod ${props.name};`}
+      {code`mod ${escapeRustIdentifier(props.name)};`}
     </>
   );
 }
 
 /**
  * Renders sorted `mod <name>;` declarations for all child modules registered
- * on the given {@link RustCrateScope} or {@link RustModuleScope}.
+ * on the given {@link RustModuleScope} (including {@link RustCrateScope}).
+ * Keyword module names are escaped with {@link escapeRustIdentifier}.
  *
  * @example
  * ```tsx
@@ -47,7 +48,10 @@ function ModDeclarationLine(props: ModDeclarationLineProps): Children {
 export function ModDeclarations(props: ModDeclarationsProps): Children {
   return memo(() => {
     const declarations = Array.from(props.scope.childModules.values()).sort(
-      (left, right) => left.name.localeCompare(right.name),
+      (left, right) =>
+        escapeRustIdentifier(left.name).localeCompare(
+          escapeRustIdentifier(right.name),
+        ),
     );
 
     if (declarations.length === 0) {

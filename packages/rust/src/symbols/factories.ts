@@ -423,30 +423,87 @@ export function createParameterSymbol(
 }
 
 /**
- * Create a generic type parameter {@link RustOutputSymbol} in the enclosing
- * {@link RustFunctionScope} or {@link RustGenericScope}'s `types` space.
+ * Create a module {@link RustOutputSymbol} in the enclosing crate, module, or
+ * lexical scope's `types` space.
+ */
+export function createModuleSymbol(
+  originalName: string | Namekey,
+  options: RustSymbolFactoryOptions = {},
+): RustOutputSymbol {
+  const scope = useTypeValueScope("module");
+  const { pub, ...symbolOptions } = options;
+  const binder = symbolOptions.binder ?? scope.binder ?? useBinder();
+  const sym = createSymbol(RustOutputSymbol, originalName, scope.types, {
+    ...withNamePolicy(symbolOptions, "module"),
+    binder,
+    symbolKind: "module",
+    visibility: symbolOptions.visibility ?? toRustVisibility(pub),
+  });
+  if (symbolOptions.visibility === undefined && pub !== undefined) {
+    applyVisibility(sym, pub);
+  }
+  return sym;
+}
+
+/**
+ * Create a generic type or const parameter {@link RustOutputSymbol} in the
+ * enclosing {@link RustFunctionScope} or {@link RustGenericScope} (`types` for
+ * type parameters, `values` for `const` generic parameters).
  */
 export function createTypeParameterSymbol(
   originalName: string | Namekey,
   options: RustOutputSymbolOptions = {},
 ): RustOutputSymbol {
   const scope = useRustScope();
-  const typeParameterSpace =
-    scope instanceof RustFunctionScope || scope instanceof RustGenericScope
-      ? scope.types
-      : undefined;
+  const isGenericHost =
+    scope instanceof RustFunctionScope || scope instanceof RustGenericScope;
 
-  if (!typeParameterSpace) {
+  if (!isGenericHost) {
     throw new Error(
       "Can't create type parameter symbol outside of a function or generic scope.",
     );
   }
 
+  const targetSpace = options.isConst ? scope.values : scope.types;
+  const nameKind: RustElements = options.isConst
+    ? "constant"
+    : "type-parameter";
   const binder = options.binder ?? scope.binder ?? useBinder();
-  return createSymbol(RustOutputSymbol, originalName, typeParameterSpace, {
-    ...withNamePolicy(options, "type-parameter"),
+  return createSymbol(RustOutputSymbol, originalName, targetSpace, {
+    ...withNamePolicy(options, nameKind),
     binder,
-    symbolKind: "type-parameter",
+    symbolKind: options.symbolKind ?? "type-parameter",
+  });
+}
+
+/**
+ * Create a generic lifetime parameter {@link RustOutputSymbol} (e.g., `'a`) in
+ * the enclosing {@link RustFunctionScope} or {@link RustGenericScope}'s
+ * `types` space.
+ */
+export function createLifetimeSymbol(
+  lifetimeName: string,
+  options: RustOutputSymbolOptions = {},
+): RustOutputSymbol {
+  const scope = useRustScope();
+  if (
+    !(scope instanceof RustFunctionScope) &&
+    !(scope instanceof RustGenericScope)
+  ) {
+    throw new Error(
+      "Can't create lifetime symbol outside of a function or generic scope.",
+    );
+  }
+
+  const normalizedName = lifetimeName.startsWith("'")
+    ? lifetimeName
+    : `'${lifetimeName}`;
+  const binder = options.binder ?? scope.binder ?? useBinder();
+  return createSymbol(RustOutputSymbol, normalizedName, scope.types, {
+    ...options,
+    binder,
+    ignoreNamePolicy: true,
+    symbolKind: "lifetime",
   });
 }
 

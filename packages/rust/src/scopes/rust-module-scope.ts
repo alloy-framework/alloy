@@ -250,9 +250,29 @@ export class RustModuleScope extends RustScopeBase {
 
   /**
    * Explicit module path segments for this scope, if supplied at construction.
+   *
+   * @reactive
    */
   get moduleSegments(): readonly string[] | undefined {
+    track(this, TrackOpTypes.GET, "moduleSegments");
     return this.#moduleSegments;
+  }
+
+  set moduleSegments(value: readonly string[] | undefined) {
+    const old = this.#moduleSegments;
+    const next = value ? [...value] : undefined;
+    if (
+      old === next ||
+      (old !== undefined &&
+        next !== undefined &&
+        old.length === next.length &&
+        old.every((segment, index) => segment === next[index]))
+    ) {
+      return;
+    }
+
+    this.#moduleSegments = next;
+    trigger(this, TriggerOpTypes.SET, "moduleSegments", next, old);
   }
 
   /**

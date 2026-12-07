@@ -50,6 +50,7 @@ const MACRO_DELIMITERS: Record<
 export function MacroCall(props: MacroCallProps): Children {
   const delimiter = computed(() => props.delimiter ?? "paren");
   const delimiters = computed(() => MACRO_DELIMITERS[delimiter.value]);
+  const hasArgsProp = computed(() => props.args !== undefined);
   const args = computed(() => props.args ?? []);
   const hasArgs = computed(() => args.value.length > 0);
 
@@ -64,7 +65,7 @@ export function MacroCall(props: MacroCallProps): Children {
           </For>
         </Indent>
       </Show>
-      <Show when={!hasArgs.value && props.children !== undefined}>
+      <Show when={!hasArgsProp.value && props.children !== undefined}>
         {props.children}
       </Show>
       {delimiters.value[1]}

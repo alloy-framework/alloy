@@ -1,7 +1,9 @@
 import {
+  childrenArray,
   computed,
   Declaration as CoreDeclaration,
   createSymbolSlot,
+  isComponentCreator,
   Name,
   onCleanup,
   Show,
@@ -11,17 +13,22 @@ import {
 } from "@alloy-js/core";
 
 import { createVariableSymbol } from "../symbols/factories.js";
+import { BlockExpression } from "./block-expression.jsx";
 import { BlockScope } from "./block-scope.jsx";
+import { ClosureExpression } from "./closure-expression.jsx";
+import { flattenMeaningfulChildren } from "./expression-utils.js";
+import { ForExpression } from "./for-expression.jsx";
+import { ElseClause, ElseIfClause, IfExpression } from "./if-expression.jsx";
+import { LoopExpression } from "./loop-expression.jsx";
+import { MacroCall, type MacroCallProps } from "./macro-call.jsx";
+import { MatchExpression } from "./match-expression.jsx";
+import { StructExpression } from "./struct-expression.jsx";
+import { WhileExpression } from "./while-expression.jsx";
 
 /**
  * Shared base props for {@link LetStatement}.
  */
 export interface LetStatementBaseProps {
-  /**
-   * When `true`, renders a mutable binding (`let mut ...`).
-   */
-  mutable?: boolean;
-
   /**
    * Optional explicit type annotation (`: Type`). Captured via a symbol slot
    * so `memberRefkey()` resolves field and method accesses on the variable.
@@ -59,6 +66,11 @@ export interface LetStatementWithNameProps extends LetStatementBaseProps {
   name: string | Namekey;
 
   /**
+   * When `true`, renders a mutable binding (`let mut name ...`).
+   */
+  mutable?: boolean;
+
+  /**
    * Refkey or array of refkeys used to reference this local variable.
    */
   refkey?: Refkey | Refkey[];
@@ -85,6 +97,12 @@ export interface LetStatementWithPatternProps extends LetStatementBaseProps {
   name?: never;
 
   /**
+   * Disallowed when `pattern` is provided; place `mut` on individual bindings
+   * inside `pattern` instead (e.g., `"(mut a, mut b)"`).
+   */
+  mutable?: never;
+
+  /**
    * Disallowed when `pattern` is provided.
    */
   refkey?: never;
@@ -97,6 +115,41 @@ export type LetStatementProps =
   | LetStatementWithNameProps
   | LetStatementWithPatternProps;
 
+function endsWithBraceExpression(items: Children[]): boolean {
+  const meaningful = flattenMeaningfulChildren(items);
+  const last = meaningful.at(-1);
+  if (last === undefined) {
+    return false;
+  }
+
+  if (
+    isComponentCreator(last, BlockExpression) ||
+    isComponentCreator(last, BlockScope) ||
+    isComponentCreator(last, IfExpression) ||
+    isComponentCreator(last, ElseIfClause) ||
+    isComponentCreator(last, ElseClause) ||
+    isComponentCreator(last, MatchExpression) ||
+    isComponentCreator(last, ForExpression) ||
+    isComponentCreator(last, WhileExpression) ||
+    isComponentCreator(last, LoopExpression) ||
+    isComponentCreator(last, StructExpression) ||
+    isComponentCreator(last, ClosureExpression)
+  ) {
+    return true;
+  }
+
+  if (isComponentCreator(last, MacroCall)) {
+    const macroProps = last.props as MacroCallProps | undefined;
+    return macroProps?.delimiter === "brace";
+  }
+
+  if (typeof last === "string") {
+    return last.trimEnd().endsWith("}");
+  }
+
+  return false;
+}
+
 /**
  * Renders a Rust `let` statement
  * (`let [mut] name|pattern[: Type] [= expr] [else { ... }];`).
@@ -106,6 +159,11 @@ export type LetStatementProps =
  * {@link createVariableSymbol} and captures symbol flow from `type` and the
  * initializer so `memberRefkey(localRef, fieldRef)` resolves cleanly. Pass
  * `pattern` instead of `name` for destructuring or `let ... else` bindings.
+ *
+ * When `else` is provided and the initializer ends with a brace expression
+ * (such as {@link BlockExpression} or {@link IfExpression}), automatically
+ * parenthesizes the initializer (`let Some(x) = ({ ... }) else { ... };`) as
+ * required by Rust's `let-else` grammar.
  *
  * @example
  * ```tsx
@@ -130,9 +188,21 @@ export function LetStatement(props: LetStatementProps): Children {
     throw new Error("LetStatement requires either a `name` or `pattern` prop.");
   }
 
+  if (hasPattern && (props as { mutable?: boolean }).mutable) {
+    throw new Error(
+      "LetStatement cannot specify `mutable` with `pattern`; place `mut` on individual bindings inside `pattern` instead.",
+    );
+  }
+
   const initializer = computed(() =>
     props.initializer !== undefined ? props.initializer : props.children,
   );
+  const parenthesizeInit = computed(() => {
+    if (props.else === undefined || initializer.value === undefined) {
+      return false;
+    }
+    return endsWithBraceExpression(childrenArray(() => initializer.value));
+  });
 
   if (hasName) {
     const TypeSlot = createSymbolSlot();
@@ -165,7 +235,9 @@ export function LetStatement(props: LetStatementProps): Children {
         </Show>
         <Show when={initializer.value !== undefined}>
           {" = "}
+          {parenthesizeInit.value && "("}
           <ValueSlot>{initializer.value}</ValueSlot>
+          {parenthesizeInit.value && ")"}
         </Show>
         <Show when={props.else !== undefined}>
           {" else "}
@@ -178,15 +250,16 @@ export function LetStatement(props: LetStatementProps): Children {
 
   return (
     <>
-      let {props.mutable && "mut "}
-      {props.pattern}
+      let {props.pattern}
       <Show when={props.type !== undefined}>
         {": "}
         {props.type}
       </Show>
       <Show when={initializer.value !== undefined}>
         {" = "}
+        {parenthesizeInit.value && "("}
         {initializer.value}
+        {parenthesizeInit.value && ")"}
       </Show>
       <Show when={props.else !== undefined}>
         {" else "}

@@ -2,7 +2,9 @@ import { stc } from "@alloy-js/core";
 
 import * as base from "../index.js";
 
-export const AccessExpression = stc(base.AccessExpression);
+export const AccessExpression = Object.assign(stc(base.AccessExpression), {
+  Part: stc(base.AccessExpression.Part),
+});
 export const AssociatedType = stc(base.AssociatedType);
 export const Attribute = stc(base.Attribute);
 export const AttributeList = stc(base.AttributeList);

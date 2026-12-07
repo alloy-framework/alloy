@@ -213,6 +213,80 @@ it("scopes LetStatement inside BlockExpression and validates name/pattern props"
       </Output>,
     ),
   ).toThrow(/cannot specify both `name` and `pattern`/);
+
+  expect(() =>
+    render(
+      <Output>
+        <SourceFile path="lib.rs">
+          <FunctionDeclaration name="bad">
+            <LetStatement
+              {...({ pattern: "(a, b)", mutable: true } as any)}
+              initializer="pair"
+            />
+          </FunctionDeclaration>
+        </SourceFile>
+      </Output>,
+    ),
+  ).toThrow(/cannot specify `mutable` with `pattern`/);
+});
+
+it("parenthesizes brace-ending initializers in let-else statements while keeping simple initializers unparenthesized", () => {
+  const { Wrapper } = createRustTestWrapper();
+
+  expect(
+    <Wrapper>
+      <FunctionDeclaration name="let_else_parens">
+        <List>
+          <LetStatement
+            pattern="Some(a)"
+            initializer="get_value()"
+            else="return;"
+          />
+          <LetStatement pattern="Some(b)" else="return;">
+            <BlockExpression>maybe</BlockExpression>
+          </LetStatement>
+          <LetStatement name="c" else="return;">
+            <BlockExpression>compute()</BlockExpression>
+          </LetStatement>
+          <LetStatement pattern="Some(d)" else="return;">
+            <IfExpression condition="flag">Some(1)</IfExpression>
+            <ElseClause>None</ElseClause>
+          </LetStatement>
+          <LetStatement
+            pattern="Some(e)"
+            initializer={code`{ raw_opt }`}
+            else="return;"
+          />
+        </List>
+      </FunctionDeclaration>
+    </Wrapper>,
+  ).toRenderTo(d`
+    fn let_else_parens() {
+        let Some(a) = get_value() else {
+            return;
+        };
+        let Some(b) = ({
+            maybe
+        }) else {
+            return;
+        };
+        let c = ({
+            compute()
+        }) else {
+            return;
+        };
+        let Some(d) = (if flag {
+            Some(1)
+        } else {
+            None
+        }) else {
+            return;
+        };
+        let Some(e) = ({ raw_opt }) else {
+            return;
+        };
+    }
+  `);
 });
 
 it("renders BlockExpression modifiers (unsafe, async, async move, const, label) and empty blocks", () => {

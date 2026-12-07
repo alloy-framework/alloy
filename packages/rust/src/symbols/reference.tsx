@@ -332,6 +332,62 @@ export function useImportRustSymbol(
 }
 
 /**
+ * Resolve a direct {@link RustOutputSymbol} reference in the current scope,
+ * registering any required `use` import (and external crate dependency) and
+ * returning `[renderedChildren, resolvedSymbol]` where `renderedChildren`
+ * reflects any local conflict alias (e.g., `load_2`) or shadowed prelude
+ * qualification.
+ *
+ * @internal
+ */
+export function refSymbol(
+  getSymbol: () => RustOutputSymbol | undefined,
+): () => [Children, RustOutputSymbol | undefined] {
+  const currentScope = useRustScope();
+  const currentModuleScope = currentScope.enclosingModule;
+  if (!(currentModuleScope instanceof RustModuleScope)) {
+    throw new Error(
+      `Expected an enclosing Rust module scope, but got ${currentScope.constructor.name}.`,
+    );
+  }
+  const crateContext = useCrateContext();
+
+  return memo(() => {
+    const target = getSymbol();
+    if (!target) {
+      return ["<unresolved symbol>", undefined];
+    }
+
+    const { localSymbol, qualifiedPrefix, useModuleImportLookup } =
+      registerSymbolImport(
+        target,
+        currentScope,
+        currentModuleScope,
+        crateContext,
+      );
+
+    const renderedSymbol = localSymbol ?? target;
+    const rendered: Children =
+      qualifiedPrefix !== undefined ? (
+        <>
+          {qualifiedPrefix}::
+          <SymbolName symbol={renderedSymbol} />
+        </>
+      ) : (
+        <SymbolName
+          symbol={renderedSymbol}
+          importModuleScope={
+            useModuleImportLookup ? currentModuleScope : undefined
+          }
+          importTarget={useModuleImportLookup ? target : undefined}
+        />
+      );
+
+    return [rendered, renderedSymbol];
+  });
+}
+
+/**
  * Resolve a Rust refkey in the current scope, registering any required `use`
  * import (and external crate dependency) on the enclosing module/crate scope.
  *

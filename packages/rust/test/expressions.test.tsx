@@ -14,10 +14,13 @@ import { expect, it } from "vitest";
 import * as stc from "../src/components/stc/index.js";
 import {
   AccessExpression,
+  BlockExpression,
   BlockScope,
   ClosureExpression,
   CrateDirectory,
+  createFunctionSymbol,
   createRustNamePolicy,
+  Declaration,
   Field,
   FieldInit,
   FunctionCallExpression,
@@ -25,11 +28,13 @@ import {
   ImplBlock,
   LetStatement,
   MacroCall,
+  rustNameConflictResolver,
   SourceFile,
   StructDeclaration,
   StructExpression,
   TraitDeclaration,
   ValueExpression,
+  type RustOutputSymbol,
 } from "../src/index.js";
 import { createRustTestWrapper } from "../testing/index.js";
 
@@ -57,10 +62,23 @@ it("renders ClosureExpression with move, async, patterns, multiline code, BlockS
             </ClosureExpression>
           </LetStatement>
           <LetStatement name="pair_sum">
-            <ClosureExpression
-              parameters={[{ name: "pair", pattern: "(k, v)" }]}
-            >
-              k + v
+            <ClosureExpression parameters={[{ pattern: "(mut a, mut b)" }]}>
+              a + b
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="typed_unsafe">
+            <ClosureExpression returnType="i32">
+              <BlockExpression unsafe>*ptr</BlockExpression>
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="untyped_unsafe">
+            <ClosureExpression>
+              <BlockExpression unsafe>*ptr</BlockExpression>
+            </ClosureExpression>
+          </LetStatement>
+          <LetStatement name="typed_plain">
+            <ClosureExpression returnType="i32">
+              <BlockExpression>42</BlockExpression>
             </ClosureExpression>
           </LetStatement>
           <LetStatement name="typed">
@@ -107,7 +125,18 @@ it("renders ClosureExpression with move, async, patterns, multiline code, BlockS
   ).toRenderTo(d`
     fn closures() {
         let add = |x, y: i32| x + y;
-        let pair_sum = |(k, v)| k + v;
+        let pair_sum = |(mut a, mut b)| a + b;
+        let typed_unsafe = || -> i32 {
+            unsafe {
+                *ptr
+            }
+        };
+        let untyped_unsafe = || unsafe {
+            *ptr
+        };
+        let typed_plain = || -> i32 {
+            42
+        };
         let typed = move |item: i32| -> i32 {
             item * 2
         };
@@ -126,6 +155,18 @@ it("renders ClosureExpression with move, async, patterns, multiline code, BlockS
         let bare_empty = ||;
     }
   `);
+
+  expect(() =>
+    render(
+      <Wrapper>
+        <ClosureExpression
+          parameters={[{ pattern: "(a, b)", mutable: true } as any]}
+        >
+          a + b
+        </ClosureExpression>
+      </Wrapper>,
+    ),
+  ).toThrow(/pattern parameters cannot specify `mutable`/);
 });
 
 it("renders StructExpression with cross-module type refkey, FieldInit refkey/namePolicy/shorthand, spread, and empty literals", () => {
@@ -524,5 +565,104 @@ it("renders MacroCall delimiters (with brace spacing), stc wrappers, and reactiv
         "Hello, {}!",
         very_long_name,
     )
+  `);
+});
+
+it("resolves local conflict aliases for AccessExpression first-part symbols and refkeys, and supports stc.AccessExpression.Part", () => {
+  const remoteLoadRef = refkey();
+  let capturedRemoteLoad: RustOutputSymbol | undefined;
+
+  function CaptureRemoteLoad() {
+    capturedRemoteLoad = createFunctionSymbol("load", {
+      pub: true,
+      refkeys: remoteLoadRef,
+    });
+    return (
+      <Declaration symbol={capturedRemoteLoad}>fn load() {"{}"}</Declaration>
+    );
+  }
+
+  expect(
+    <Output
+      namePolicy={createRustNamePolicy()}
+      nameConflictResolver={rustNameConflictResolver}
+    >
+      <CrateDirectory name="demo" includeCargoToml={false} srcDir={null}>
+        <SourceFile path="remote.rs" pub>
+          <CaptureRemoteLoad />
+        </SourceFile>
+        <SourceFile path="lib.rs">
+          <List>
+            <FunctionDeclaration name="load" />
+            <FunctionDeclaration name="run">
+              <List>
+                <AccessExpression>
+                  <AccessExpression.Part symbol={capturedRemoteLoad} args />
+                </AccessExpression>
+                <AccessExpression>
+                  <AccessExpression.Part refkey={remoteLoadRef} args />
+                </AccessExpression>
+                {stc
+                  .AccessExpression()
+                  .children(
+                    stc.AccessExpression.Part({ id: "client" }),
+                    stc.AccessExpression.Part({ id: "send", args: true }),
+                  )}
+              </List>
+            </FunctionDeclaration>
+          </List>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "remote.rs": expect.any(String),
+    "lib.rs": d`
+      pub mod remote;
+
+      use crate::remote::load as load_2;
+
+      fn load() {}
+      fn run() {
+          load_2()
+          load_2()
+          client.send()
+      }
+    `,
+  });
+});
+
+it("does not fall back to MacroCall children when args is explicitly empty (including reactively)", () => {
+  const dynamicArgs = ref<readonly string[] | undefined>(["a", "b"]);
+
+  const tree = renderTree(
+    <Output>
+      <SourceFile path="lib.rs">
+        <List>
+          <MacroCall name="explicit_empty" args={[]}>
+            tokens
+          </MacroCall>
+          <MacroCall name="reactive_call" args={dynamicArgs.value}>
+            fallback_tokens
+          </MacroCall>
+        </List>
+      </SourceFile>
+    </Output>,
+  );
+
+  expect(printTree(tree, { tabWidth: 4 })).toBe(d`
+    explicit_empty!()
+    reactive_call!(a, b)
+  `);
+
+  dynamicArgs.value = [];
+  expect(printTree(tree, { tabWidth: 4 })).toBe(d`
+    explicit_empty!()
+    reactive_call!()
+  `);
+
+  dynamicArgs.value = undefined;
+  expect(printTree(tree, { tabWidth: 4 })).toBe(d`
+    explicit_empty!()
+    reactive_call!(fallback_tokens)
   `);
 });

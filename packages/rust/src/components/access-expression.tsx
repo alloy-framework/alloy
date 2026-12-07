@@ -1,6 +1,7 @@
 import {
   computed,
   createAccessExpression,
+  emitSymbol,
   For,
   Indent,
   Show,
@@ -12,7 +13,7 @@ import {
 
 import { RustTraitImplScope } from "../scopes/rust-trait-impl-scope.js";
 import { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
-import { useImportRustSymbol } from "../symbols/reference.jsx";
+import { refSymbol, useImportRustSymbol } from "../symbols/reference.jsx";
 import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
 
 /**
@@ -89,6 +90,7 @@ interface RustAccessPartDescriptor {
   isFirst: boolean;
   id: Children | undefined;
   hasId: boolean;
+  baseSymbol: RustOutputSymbol | undefined;
   index: Children | undefined;
   hasIndex: boolean;
   args: readonly Children[] | undefined;
@@ -141,6 +143,17 @@ interface SymbolImportEffectProps {
 function SymbolImportEffect(props: SymbolImportEffectProps): Children {
   useImportRustSymbol(() => props.symbol);
   return <></>;
+}
+
+interface ResolvedBaseSymbolProps {
+  symbol: RustOutputSymbol;
+}
+
+function ResolvedBaseSymbol(props: ResolvedBaseSymbolProps): Children {
+  const result = refSymbol(() => props.symbol);
+  const symbolRef = computed(() => result()[1]);
+  emitSymbol(symbolRef);
+  return <>{result()[0]}</>;
 }
 
 interface TurbofishArgsProps {
@@ -233,19 +246,27 @@ const { Expression, Part, registerOuterComponent } = createAccessExpression<
       !hasId && !hasIndex && !hasArgs && !isAwait && isTry;
     const isCallPart = !first && (hasArgs || isStandaloneTry);
 
-    // For non-first parts referencing a trait method, import the owning trait
-    // (never the method itself). For a first part given a raw `symbol`, ensure
-    // that symbol is imported if it lives in another module/crate.
-    const importSymbol = first
-      ? partProps.symbol instanceof RustOutputSymbol
+    // For a first part supplied via a RustOutputSymbol, resolve it through
+    // `refSymbol()` so cross-module `use` imports, local conflict aliases
+    // (e.g., `load_2`), and prelude shadowing are applied to the rendered name.
+    const baseSymbol =
+      first &&
+      partProps.symbol instanceof RustOutputSymbol &&
+      partProps.children === undefined &&
+      partProps.refkey === undefined &&
+      partProps.id === undefined
         ? partProps.symbol
-        : undefined
-      : getOwningTraitSymbol(sym);
+        : undefined;
+
+    // For non-first parts referencing a trait method, import the owning trait
+    // (never the method itself).
+    const importSymbol = first ? undefined : getOwningTraitSymbol(sym);
 
     return {
       isFirst: first,
       id,
       hasId,
+      baseSymbol,
       index: partProps.index,
       hasIndex,
       args: normalizedArgs,
@@ -262,9 +283,11 @@ const { Expression, Part, registerOuterComponent } = createAccessExpression<
   getBase(part) {
     return (
       <>
-        <SymbolImportEffect symbol={part.importSymbol} />
         <Show when={part.hasId}>
-          {part.id}
+          <Show when={part.baseSymbol !== undefined}>
+            <ResolvedBaseSymbol symbol={part.baseSymbol!} />
+          </Show>
+          <Show when={part.baseSymbol === undefined}>{part.id}</Show>
           <TurbofishArgs typeArgs={part.typeArgs} />
         </Show>
         <Show when={part.hasIndex}>[{part.index}]</Show>

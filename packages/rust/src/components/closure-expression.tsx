@@ -2,6 +2,7 @@ import {
   Block,
   childrenArray,
   computed,
+  effect,
   For,
   Indent,
   Match,
@@ -33,9 +34,10 @@ export interface ClosurePatternParameter {
   readonly type?: Children;
 
   /**
-   * When `true`, prefixes the pattern with `mut `.
+   * Disallowed on destructuring patterns; place `mut` on individual bindings
+   * inside `pattern` instead (e.g., `"(mut a, mut b)"`).
    */
-  readonly mutable?: boolean;
+  readonly mutable?: never;
 }
 
 /**
@@ -90,9 +92,30 @@ type NormalizedClosureParam =
   | { kind: "descriptor"; descriptor: ParameterDescriptor }
   | { kind: "pattern"; descriptor: ClosurePatternParameter };
 
+function assertValidClosureParameters(
+  parameters: readonly ClosureParameterInput[] | undefined,
+): void {
+  if (!parameters) {
+    return;
+  }
+
+  for (const param of parameters) {
+    if (
+      typeof param !== "string" &&
+      !("name" in param) &&
+      (param as { mutable?: boolean }).mutable
+    ) {
+      throw new Error(
+        "ClosureExpression pattern parameters cannot specify `mutable`; place `mut` on individual bindings inside `pattern` instead.",
+      );
+    }
+  }
+}
+
 function normalizeClosureParameters(
   parameters: readonly ClosureParameterInput[] | undefined,
 ): NormalizedClosureParam[] {
+  assertValidClosureParameters(parameters);
   if (!parameters) {
     return [];
   }
@@ -125,6 +148,11 @@ function normalizeClosureParameters(
  * ```
  */
 export function ClosureExpression(props: ClosureExpressionProps): Children {
+  assertValidClosureParameters(props.parameters);
+  effect(() => {
+    assertValidClosureParameters(props.parameters);
+  });
+
   const fnScope = createFunctionScope("closure");
   onCleanup(() => {
     fnScope.parent = undefined;
@@ -137,12 +165,12 @@ export function ClosureExpression(props: ClosureExpressionProps): Children {
     analyzeBodyChildren(childrenArray(() => props.children)),
   );
   const useBlock = computed(() => {
-    if (analysis.value.isExplicitBlock) {
-      return false;
+    if (props.returnType !== undefined) {
+      return !analysis.value.isPlainBlock;
     }
 
-    if (props.returnType !== undefined) {
-      return true;
+    if (analysis.value.isExplicitBlock) {
+      return false;
     }
 
     if (props.block !== undefined) {
@@ -178,7 +206,6 @@ export function ClosureExpression(props: ClosureExpressionProps): Children {
                   />
                 ) : (
                   <>
-                    {entry.descriptor.mutable && "mut "}
                     {entry.descriptor.pattern}
                     <Show when={entry.descriptor.type !== undefined}>
                       {": "}

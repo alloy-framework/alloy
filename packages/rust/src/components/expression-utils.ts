@@ -5,7 +5,10 @@ import {
   type Children,
 } from "@alloy-js/core";
 
-import { BlockExpression } from "./block-expression.jsx";
+import {
+  BlockExpression,
+  type BlockExpressionProps,
+} from "./block-expression.jsx";
 import { BlockScope } from "./block-scope.jsx";
 import { LetStatement } from "./let-statement.jsx";
 
@@ -117,10 +120,19 @@ export interface BodyChildrenAnalysis {
   isEmpty: boolean;
 
   /**
-   * `true` when the body is already a single {@link BlockExpression} or
-   * {@link BlockScope}, so it should not be wrapped in an extra `{ ... }`.
+   * `true` when the body is already a single {@link BlockExpression} (plain or
+   * modified) or {@link BlockScope}.
    */
   isExplicitBlock: boolean;
+
+  /**
+   * `true` when the body is a single plain `{ ... }` block (a
+   * {@link BlockScope} or an unmodified {@link BlockExpression} without
+   * `unsafe`, `async`, `move`, `const`, or `label`). Required when a plain
+   * brace block is mandated by Rust grammar (such as a closure with an
+   * explicit return type).
+   */
+  isPlainBlock: boolean;
 
   /**
    * `true` when the body should be wrapped in a `{ ... }` block automatically.
@@ -135,6 +147,29 @@ function isBlockComponent(child: Children): boolean {
   );
 }
 
+function isPlainBlockComponent(child: Children): boolean {
+  if (isComponentCreator(child, BlockScope)) {
+    return true;
+  }
+
+  if (isComponentCreator(child, BlockExpression)) {
+    const blockProps = child.props as BlockExpressionProps | undefined;
+    if (!blockProps) {
+      return true;
+    }
+
+    return (
+      !blockProps.unsafe &&
+      !blockProps.async &&
+      !blockProps.move &&
+      !blockProps.const &&
+      blockProps.label === undefined
+    );
+  }
+
+  return false;
+}
+
 /**
  * Inspect body children for {@link MatchArm} and {@link ClosureExpression} to
  * determine whether the body is empty, already a block component, or requires
@@ -147,11 +182,21 @@ export function analyzeBodyChildren(items: Children[]): BodyChildrenAnalysis {
   const meaningful = flattenMeaningfulChildren(items);
 
   if (meaningful.length === 0) {
-    return { isEmpty: true, isExplicitBlock: false, needsBlock: true };
+    return {
+      isEmpty: true,
+      isExplicitBlock: false,
+      isPlainBlock: false,
+      needsBlock: true,
+    };
   }
 
   if (meaningful.length === 1 && isBlockComponent(meaningful[0])) {
-    return { isEmpty: false, isExplicitBlock: true, needsBlock: false };
+    return {
+      isEmpty: false,
+      isExplicitBlock: true,
+      isPlainBlock: isPlainBlockComponent(meaningful[0]),
+      needsBlock: false,
+    };
   }
 
   for (const item of meaningful) {
@@ -161,13 +206,28 @@ export function analyzeBodyChildren(items: Children[]): BodyChildrenAnalysis {
       isComponentCreator(item, LetStatement) ||
       isHardBreakNode(item)
     ) {
-      return { isEmpty: false, isExplicitBlock: false, needsBlock: true };
+      return {
+        isEmpty: false,
+        isExplicitBlock: false,
+        isPlainBlock: false,
+        needsBlock: true,
+      };
     }
 
     if (typeof item === "string" && item.includes("\n")) {
-      return { isEmpty: false, isExplicitBlock: false, needsBlock: true };
+      return {
+        isEmpty: false,
+        isExplicitBlock: false,
+        isPlainBlock: false,
+        needsBlock: true,
+      };
     }
   }
 
-  return { isEmpty: false, isExplicitBlock: false, needsBlock: false };
+  return {
+    isEmpty: false,
+    isExplicitBlock: false,
+    isPlainBlock: false,
+    needsBlock: false,
+  };
 }

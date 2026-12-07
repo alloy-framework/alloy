@@ -48,6 +48,7 @@ import {
   StructDeclaration,
   StructExpression,
   TypeAlias,
+  UseStatement,
 } from "../src/index.js";
 
 it("lazily allocates wrappers via property getters and materializes binder symbols on demand per binder", () => {
@@ -804,6 +805,53 @@ it("registers and cleans up member Cargo features for gated inherent methods in 
   const after = printTree(tree);
   expect(after).toContain('reqwest = "0.12"');
   expect(after).not.toContain('"json"');
+
+  // Member-only AccessExpression chain (`id="client"` + `refkey={api.Client.send}`)
+  // where `send` itself has no features still registers the crate dependency and
+  // owner-type features, and cleans them up on unmount.
+  const api = createCrate({
+    name: "api_sdk",
+    version: "2.0",
+    features: ["runtime"],
+    modules: {
+      Client: {
+        kind: "struct",
+        features: ["http"],
+        members: {
+          send: { kind: "function" },
+        },
+      },
+    },
+  });
+
+  const showMemberOnly = ref(true);
+  const memberOnlyTree = renderTree(
+    <Output>
+      <CrateDirectory name="app" includeCargoToml>
+        <SourceFile path="lib.rs">
+          <FunctionDeclaration name="call">
+            <Show when={showMemberOnly.value}>
+              <AccessExpression>
+                <AccessExpression.Part id="client" />
+                <AccessExpression.Part refkey={api.Client.send} args />
+              </AccessExpression>
+              ;
+            </Show>
+          </FunctionDeclaration>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  );
+
+  const memberOnlyBefore = printTree(memberOnlyTree);
+  expect(memberOnlyBefore).toContain(
+    'api_sdk = { version = "2.0", features = ["http", "runtime"] }',
+  );
+  expect(memberOnlyBefore).toContain("client.send();");
+
+  showMemberOnly.value = false;
+  const memberOnlyAfter = printTree(memberOnlyTree);
+  expect(memberOnlyAfter).not.toContain("api_sdk");
 });
 
 it("excludes nightly-only items and keeps std::panic accurate without core-only exports", () => {
@@ -931,4 +979,73 @@ it("renders std.macros.try and core.macros.try using Rust 2018+ raw identifier r
       }
     `,
   });
+});
+
+it("registers extern crate alloc and renamed feature-gated dependencies for explicit UseStatement re-exports", () => {
+  const httpV1 = createCrate({
+    name: "http_v1",
+    package: "http",
+    version: "1.0",
+    features: ["std"],
+    modules: {
+      Request: { kind: "struct", features: ["headers"] },
+    },
+  });
+
+  expect(
+    <Output>
+      <CrateDirectory name="reexport_app" includeCargoToml>
+        <SourceFile path="lib.rs" header="#![no_std]">
+          <UseStatement pub refkey={alloc.vec.Vec} />
+          <hbr />
+          <UseStatement pub refkey={httpV1.Request} />
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  ).toRenderTo({
+    "Cargo.toml": d`
+      [package]
+      name = "reexport_app"
+      version = "0.1.0"
+      edition = "2021"
+
+      [dependencies]
+      http_v1 = { version = "1.0", package = "http", features = ["headers", "std"] }
+    `,
+    "src/lib.rs": d`
+      #![no_std]
+
+      extern crate alloc;
+
+      pub use alloc::vec::Vec;
+      pub use http_v1::Request;
+    `,
+  });
+
+  // Conditional unmount cleans up both `extern crate alloc;` and renamed dependency.
+  const showReexports = ref(true);
+  const tree = renderTree(
+    <Output>
+      <CrateDirectory name="reexport_cleanup" includeCargoToml>
+        <SourceFile path="lib.rs">
+          <Show when={showReexports.value}>
+            <UseStatement pub refkey={alloc.vec.Vec} />
+            <hbr />
+            <UseStatement pub refkey={httpV1.Request} />
+          </Show>
+        </SourceFile>
+      </CrateDirectory>
+    </Output>,
+  );
+
+  const before = printTree(tree);
+  expect(before).toContain("extern crate alloc;");
+  expect(before).toContain(
+    'http_v1 = { version = "1.0", package = "http", features = ["headers", "std"] }',
+  );
+
+  showReexports.value = false;
+  const after = printTree(tree);
+  expect(after).not.toContain("extern crate alloc;");
+  expect(after).not.toContain("http_v1");
 });

@@ -31,6 +31,7 @@ import {
   isVisibilityAtMost,
   isVisibleFrom,
   memberResolver,
+  registerExternalCrateRequirements,
   toRustCrateIdent,
   validateSymbolReachable,
 } from "../symbols/reference.jsx";
@@ -278,16 +279,24 @@ export function UseStatement(props: UseStatementProps): Children {
         ? buildModulePath(toRustCrateIdent(targetCrate.name), targetModule)
         : buildModulePath("crate", targetModule);
 
-      if (
-        isExternalCrate &&
-        sourceCrate instanceof RustCrateScope &&
-        !targetCrate.builtin &&
-        sourceCrate.binaryForCrate !== targetCrate
-      ) {
-        const depOwner = sourceCrate.binaryForCrate ?? sourceCrate;
-        const depSpec = targetCrate.version ?? "*";
-        untrack(() => depOwner.addDependency(targetCrate.name, depSpec));
-        onCleanup(() => depOwner.removeDependency(targetCrate.name, depSpec));
+      if (isExternalCrate) {
+        const memberFeatures: string[] = [];
+        for (const member of memberPath) {
+          const features = member.metadata?.features;
+          if (Array.isArray(features)) {
+            for (const feature of features) {
+              if (typeof feature === "string") {
+                memberFeatures.push(feature);
+              }
+            }
+          }
+        }
+        registerExternalCrateRequirements(
+          sourceCrate,
+          targetCrate,
+          lexicalDeclaration,
+          memberFeatures,
+        );
       }
 
       const initialFinalName = untrack(() => finalSym.name);

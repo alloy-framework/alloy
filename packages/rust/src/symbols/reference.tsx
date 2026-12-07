@@ -107,24 +107,46 @@ function collectSymbolFeatures(
     : [];
 }
 
-function registerExternalCrateDependency(
+/**
+ * Register crate-level requirements (`extern crate <ident>;` when
+ * `targetCrate.needsExternCrate` is set, and Cargo dependency + package rename
+ * + merged crate/symbol/extra features when `targetCrate` is non-builtin) onto
+ * `sourceCrate`, attaching reactive `onCleanup` callbacks to release them on
+ * unmount or re-evaluation.
+ *
+ * @internal
+ */
+export function registerExternalCrateRequirements(
   sourceCrate: RustScopeBase | undefined,
   targetCrate: RustScopeBase | undefined,
-  symbolFeatures: readonly string[],
+  symbol?: RustOutputSymbol,
+  extraFeatures: readonly string[] = [],
 ): void {
   if (
     !(sourceCrate instanceof RustCrateScope) ||
     !(targetCrate instanceof RustCrateScope) ||
-    targetCrate === sourceCrate ||
-    targetCrate.builtin ||
-    sourceCrate.binaryForCrate === targetCrate
+    targetCrate === sourceCrate
   ) {
+    return;
+  }
+
+  if (targetCrate.needsExternCrate) {
+    const targetCrateIdent = toRustCrateIdent(targetCrate.name);
+    untrack(() => sourceCrate.addExternCrate(targetCrateIdent));
+    onCleanup(() => sourceCrate.removeExternCrate(targetCrateIdent));
+  }
+
+  if (targetCrate.builtin || sourceCrate.binaryForCrate === targetCrate) {
     return;
   }
 
   const depOwner = sourceCrate.binaryForCrate ?? sourceCrate;
   const crateFeatures = targetCrate.features ?? [];
-  const mergedFeatures = new Set<string>([...crateFeatures, ...symbolFeatures]);
+  const mergedFeatures = new Set<string>([
+    ...crateFeatures,
+    ...collectSymbolFeatures(symbol),
+    ...extraFeatures,
+  ]);
 
   const rawName = targetCrate.name;
   const pkgName = targetCrate.package;
@@ -289,15 +311,12 @@ function registerSymbolImport(
       resolvedTargetModule,
     );
 
-    if (sourceCrate instanceof RustCrateScope && targetCrate.needsExternCrate) {
-      untrack(() => sourceCrate.addExternCrate(targetCrateIdent));
-      onCleanup(() => sourceCrate.removeExternCrate(targetCrateIdent));
-    }
-
-    registerExternalCrateDependency(sourceCrate, targetCrate, [
-      ...collectSymbolFeatures(lexicalDeclaration),
-      ...extraFeatures,
-    ]);
+    registerExternalCrateRequirements(
+      sourceCrate,
+      targetCrate,
+      lexicalDeclaration,
+      extraFeatures,
+    );
 
     if (
       !importOnly &&
@@ -427,9 +446,10 @@ export function useImportRustSymbol(
 }
 
 /**
- * Reactively register any Cargo features declared on an external crate member
- * symbol (inherent method, field, or trait method) onto the enclosing crate's
- * dependency table, independent of whether a `use` import is needed.
+ * Reactively register external crate requirements (crate dependency, package
+ * rename, `extern crate`, crate-level features, owner features, and member
+ * features) for an external crate member symbol (inherent method, field, or
+ * trait method), independent of whether a `use` import is needed.
  *
  * @internal
  */
@@ -450,21 +470,19 @@ export function useRegisterExternalMemberDependency(
       return;
     }
 
-    const memberFeatures = collectSymbolFeatures(member);
-    if (memberFeatures.length === 0) {
+    const owner = member.ownerSymbol?.dealias();
+    if (!(owner instanceof RustOutputSymbol)) {
       return;
     }
 
-    const owner = member.ownerSymbol?.dealias();
-    const ownerScope = (
-      owner instanceof RustOutputSymbol ? owner.scope : undefined
-    ) as RustScopeBase | undefined;
+    const ownerScope = owner.scope as RustScopeBase | undefined;
     const memberCrate = ownerScope?.enclosingCrate;
 
-    registerExternalCrateDependency(
+    registerExternalCrateRequirements(
       currentModuleScope.enclosingCrate,
       memberCrate,
-      memberFeatures,
+      owner,
+      collectSymbolFeatures(member),
     );
   });
 }
@@ -654,9 +672,10 @@ export function ref(
       );
 
     for (const [memberCrate, features] of externalMemberFeaturesByCrate) {
-      registerExternalCrateDependency(
+      registerExternalCrateRequirements(
         currentModuleScope.enclosingCrate,
         memberCrate,
+        undefined,
         features,
       );
     }

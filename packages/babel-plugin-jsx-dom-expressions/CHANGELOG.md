@@ -1,5 +1,12 @@
 # Changelog - @alloy-js/babel-plugin-jsx-dom-expressions
 
+## 0.40.1
+
+### Bug Fixes
+
+- [#473](https://github.com/alloy-framework/alloy/pull/473) Update `@babel/core` peer dependency from `^7.24.7` to `^8.0.0`.
+
+
 ## 0.40.0
 
 ### Bug Fixes

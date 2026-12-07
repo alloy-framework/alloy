@@ -89,7 +89,7 @@ export function flattenMeaningfulChildren(items: Children[]): Children[] {
   const result: Children[] = [];
 
   for (const item of items) {
-    if (item === undefined || item === null || item === false) {
+    if (item === undefined || item === null || typeof item === "boolean") {
       continue;
     }
 

@@ -427,6 +427,7 @@ it("renders MatchExpression with inline arms, guards, multiline code blocks, and
               <MatchArm pattern="None" block>
                 0
               </MatchArm>
+              <MatchArm pattern="_">{true}</MatchArm>
             </List>
           </MatchExpression>
         </List>
@@ -451,6 +452,7 @@ it("renders MatchExpression with inline arms, guards, multiline code blocks, and
             None => {
                 0
             }
+            _ => {}
         }
     }
   `);

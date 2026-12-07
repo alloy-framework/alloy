@@ -1,6 +1,7 @@
 import {
   code,
   List,
+  namekey,
   Output,
   printTree,
   ref,
@@ -120,6 +121,9 @@ it("renders ClosureExpression with move, async, patterns, multiline code, BlockS
           <LetStatement name="empty">
             <ClosureExpression />
           </LetStatement>
+          <LetStatement name="bool_empty">
+            <ClosureExpression>{true}</ClosureExpression>
+          </LetStatement>
           <LetStatement name="bare_empty">
             <ClosureExpression block={false} />
           </LetStatement>
@@ -156,6 +160,7 @@ it("renders ClosureExpression with move, async, patterns, multiline code, BlockS
             x + 1
         };
         let empty = || {};
+        let bool_empty = || {};
         let bare_empty = ||;
     }
   `);
@@ -173,13 +178,18 @@ it("renders ClosureExpression with move, async, patterns, multiline code, BlockS
   ).toThrow(/pattern parameters cannot specify `mutable`/);
 });
 
-it("renders StructExpression with cross-module type refkey, FieldInit refkey/namePolicy/shorthand, spread, and empty literals", () => {
+it("renders StructExpression with cross-module type refkey, FieldInit refkey/namekey/visibility/shorthand, singleton+spread, and empty literals", () => {
   const userRef = refkey();
   const displayNameRef = refkey();
   const ageRef = refkey();
+  const secondItemNamekey = namekey("item");
+  const unregisteredNamekey = namekey("extraCount");
 
   expect(
-    <Output namePolicy={createRustNamePolicy()}>
+    <Output
+      namePolicy={createRustNamePolicy()}
+      nameConflictResolver={rustNameConflictResolver}
+    >
       <CrateDirectory name="demo">
         <SourceFile path="models.rs" pub>
           <StructDeclaration name="user" pub refkey={userRef}>
@@ -192,6 +202,8 @@ it("renders StructExpression with cross-module type refkey, FieldInit refkey/nam
               />
               <Field name="age" type="u32" pub refkey={ageRef} />
               <Field name="type" type="u8" pub />
+              <Field name="item" type="i32" pub />
+              <Field name={secondItemNamekey} type="i32" pub />
             </List>
           </StructDeclaration>
         </SourceFile>
@@ -206,7 +218,14 @@ it("renders StructExpression with cross-module type refkey, FieldInit refkey/nam
                     </FieldInit>
                     <FieldInit refkey={ageRef} />
                     <FieldInit name="type">1</FieldInit>
+                    <FieldInit name={secondItemNamekey}>2</FieldInit>
+                    <FieldInit name={unregisteredNamekey}>3</FieldInit>
                   </List>
+                </StructExpression>
+              </LetStatement>
+              <LetStatement name="single">
+                <StructExpression type={userRef} spread="base">
+                  <FieldInit refkey={ageRef}>1</FieldInit>
                 </StructExpression>
               </LetStatement>
               <LetStatement name="b">
@@ -233,7 +252,13 @@ it("renders StructExpression with cross-module type refkey, FieldInit refkey/nam
               display_name: "Alice".into(),
               age,
               r#type: 1,
+              item_2: 2,
+              extra_count: 3,
               ..default_user
+          };
+          let single = User {
+              age: 1,
+              ..base
           };
           let b = User {
               ..Default::default()
@@ -242,6 +267,31 @@ it("renders StructExpression with cross-module type refkey, FieldInit refkey/nam
       }
     `,
   });
+
+  // Cross-module private field initialization via refkey throws.
+  const privateFieldRef = refkey();
+  expect(() =>
+    render(
+      <Output namePolicy={createRustNamePolicy()}>
+        <CrateDirectory name="demo" includeCargoToml={false} srcDir={null}>
+          <SourceFile path="models.rs" pub>
+            <StructDeclaration name="user" pub refkey={userRef}>
+              <Field name="secret" type="String" refkey={privateFieldRef} />
+            </StructDeclaration>
+          </SourceFile>
+          <SourceFile path="lib.rs">
+            <FunctionDeclaration name="bad_init">
+              <StructExpression type={userRef}>
+                <FieldInit refkey={privateFieldRef}>"x".into()</FieldInit>
+              </StructExpression>
+            </FunctionDeclaration>
+          </SourceFile>
+        </CrateDirectory>
+      </Output>,
+    ),
+  ).toThrow(
+    /Cannot access private or restricted member 'secret' of 'User' from module/,
+  );
 });
 
 it("renders FunctionCallExpression single-line, wraps multi-arg/turbofish calls, and avoids double-indenting single-arg closures", () => {
@@ -561,10 +611,21 @@ it("renders MacroCall delimiters (with brace spacing), stc wrappers, and reactiv
   expect(
     <Output>
       <SourceFile path="narrow.rs" printWidth={24}>
-        <MacroCall name="println" args={['"Hello, {}!"', "very_long_name"]} />
+        <List>
+          <MacroCall name="pair" args={["first_argument", "second_argument"]} />
+          <MacroCall
+            name="println"
+            args={['"Hello, {}!"', "very_long_name"]}
+            trailingComma
+          />
+        </List>
       </SourceFile>
     </Output>,
   ).toRenderTo(d`
+    pair!(
+        first_argument,
+        second_argument
+    )
     println!(
         "Hello, {}!",
         very_long_name,

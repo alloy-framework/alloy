@@ -1,10 +1,15 @@
 import {
   Block,
+  childrenArray,
   computed,
   createContentSlot,
   createSymbolSlot,
+  effect,
   emitSymbol,
+  For,
+  isComponentCreator,
   isNamekey,
+  List,
   Show,
   unresolvedRefkey,
   useBinder,
@@ -14,6 +19,10 @@ import {
 } from "@alloy-js/core";
 
 import { useRustNamePolicy } from "../name-policy.js";
+import { useRustScopeIfPresent } from "../scopes/contexts.js";
+import { validateMemberVisibility } from "../symbols/reference.jsx";
+import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
+import { flattenMeaningfulChildren } from "./expression-utils.js";
 
 /**
  * Props for {@link StructExpression}.
@@ -88,6 +97,57 @@ export interface FieldInitWithRefkeyProps extends FieldInitBaseProps {
  */
 export type FieldInitProps = FieldInitWithNameProps | FieldInitWithRefkeyProps;
 
+function hasTrailingComma(items: Children[]): boolean {
+  const meaningful = flattenMeaningfulChildren(items);
+  const last = meaningful.at(-1);
+  if (last === undefined) {
+    return true;
+  }
+
+  if (isComponentCreator(last, List) || isComponentCreator(last, For)) {
+    const listProps = last.props as
+      | {
+          comma?: boolean;
+          joiner?: Children;
+          enderPunctuation?: boolean;
+          ender?: Children;
+        }
+      | undefined;
+    if (!listProps) {
+      return false;
+    }
+
+    const joinerHasComma =
+      Boolean(listProps.comma) ||
+      (typeof listProps.joiner === "string" &&
+        listProps.joiner.trimEnd().endsWith(","));
+
+    if (listProps.enderPunctuation && joinerHasComma) {
+      return true;
+    }
+    if (listProps.ender === true && joinerHasComma) {
+      return true;
+    }
+    if (
+      typeof listProps.ender === "string" &&
+      listProps.ender.trimEnd().endsWith(",")
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  if (isComponentCreator(last, FieldInit)) {
+    return false;
+  }
+
+  if (typeof last === "string") {
+    return last.trimEnd().endsWith(",");
+  }
+
+  return false;
+}
+
 /**
  * Renders a Rust struct literal expression (`Type { field: value, ..base }`)
  * using {@link Block} formatting.
@@ -115,6 +175,12 @@ export function StructExpression(props: StructExpressionProps): Children {
   emitSymbol(TypeSlot.firstSymbol);
 
   const hasSpread = computed(() => props.spread !== undefined);
+  const needsSpreadComma = computed(() => {
+    if (!hasSpread.value) {
+      return false;
+    }
+    return !hasTrailingComma(childrenArray(() => props.children));
+  });
 
   return (
     <>
@@ -123,6 +189,7 @@ export function StructExpression(props: StructExpressionProps): Children {
         <InnerSymbolSlot>
           <FieldsSlot>{props.children}</FieldsSlot>
           <Show when={FieldsSlot.hasContent && hasSpread.value}>
+            {needsSpreadComma.value && ","}
             <hbr />
           </Show>
           <Show when={hasSpread.value}>..{props.spread}</Show>
@@ -140,9 +207,10 @@ export function StructExpression(props: StructExpressionProps): Children {
  * separate fields with `<List comma hardline enderPunctuation>` or
  * `<For comma hardline enderPunctuation>`.
  *
- * When `refkey` is provided, resolves the bare field symbol name reactively.
- * When `name` is a plain string, formats it using the active Rust `"field"`
- * naming policy.
+ * When `refkey` (or a registered `Namekey`) is provided, resolves the bare
+ * field symbol name reactively (including any deconflicted name) and enforces
+ * Rust member visibility. When `name` is a plain string or unregistered
+ * `Namekey`, formats it using the active Rust `"field"` naming policy.
  *
  * @example
  * ```tsx
@@ -165,11 +233,40 @@ export function FieldInit(props: FieldInitProps): Children {
   }
 
   const binder = useBinder();
+  const currentScope = useRustScopeIfPresent();
   const fieldNamePolicy = useRustNamePolicy().for("field");
+
+  const targetRefkey = computed(() => {
+    if (props.refkey !== undefined) {
+      return props.refkey;
+    }
+    if (isNamekey(props.name)) {
+      return props.name;
+    }
+    return undefined;
+  });
+
+  const targetSymbol = computed(() => {
+    const rk = targetRefkey.value;
+    if (!rk || !binder) {
+      return undefined;
+    }
+    return binder.getSymbolForRefkey(rk).value;
+  });
+
+  function checkFieldVisibility(): void {
+    const sym = targetSymbol.value;
+    if (sym instanceof RustOutputSymbol && sym.isMemberSymbol) {
+      validateMemberVisibility(sym, sym.ownerSymbol, currentScope);
+    }
+  }
+
+  checkFieldVisibility();
+  effect(checkFieldVisibility);
 
   const resolvedName = computed((): Children => {
     if (props.refkey !== undefined) {
-      const sym = binder?.getSymbolForRefkey(props.refkey).value;
+      const sym = targetSymbol.value;
       return sym ? sym.name : unresolvedRefkey(props.refkey);
     }
 
@@ -178,6 +275,10 @@ export function FieldInit(props: FieldInitProps): Children {
       return fieldNamePolicy(name);
     }
     if (isNamekey(name)) {
+      const sym = targetSymbol.value;
+      if (sym) {
+        return sym.name;
+      }
       return name.options.ignoreNamePolicy
         ? name.name
         : fieldNamePolicy(name.name);

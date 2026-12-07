@@ -27,6 +27,14 @@ export interface MacroCallProps {
    * - `"brace"`: `name! {...}` (with a space before `{`, matching `rustfmt`)
    */
   delimiter?: "paren" | "bracket" | "brace";
+
+  /**
+   * When `true`, emits a trailing comma when multi-line wrapping breaks the
+   * argument list (useful for variadic macros like `vec!` or `println!`).
+   * Defaults to `false` because fixed-arity `macro_rules!` invocations reject
+   * trailing commas.
+   */
+  trailingComma?: boolean;
 }
 
 const MACRO_DELIMITERS: Record<
@@ -44,7 +52,7 @@ const MACRO_DELIMITERS: Record<
  *
  * @example
  * ```tsx
- * <MacroCall name="vec" delimiter="bracket" args={["1", "2", "3"]} />
+ * <MacroCall name="vec" delimiter="bracket" args={["1", "2", "3"]} trailingComma />
  * ```
  */
 export function MacroCall(props: MacroCallProps): Children {
@@ -53,6 +61,9 @@ export function MacroCall(props: MacroCallProps): Children {
   const hasArgsProp = computed(() => props.args !== undefined);
   const args = computed(() => props.args ?? []);
   const hasArgs = computed(() => args.value.length > 0);
+  const trailingEnder = computed(() =>
+    props.trailingComma ? <ifBreak>,</ifBreak> : undefined,
+  );
 
   return (
     <group>
@@ -60,7 +71,7 @@ export function MacroCall(props: MacroCallProps): Children {
       {delimiters.value[0]}
       <Show when={hasArgs.value}>
         <Indent softline trailingBreak>
-          <For each={args.value} comma line ender={<ifBreak>,</ifBreak>}>
+          <For each={args.value} comma line ender={trailingEnder.value}>
             {(arg) => arg}
           </For>
         </Indent>

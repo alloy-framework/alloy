@@ -1,0 +1,51 @@
+import * as core from "@alloy-js/core";
+
+import * as base from "../index.js";
+
+export const Atom = core.stc(base.Atom);
+export const AttributeDoc = core.stc(base.AttributeDoc);
+export const CallSignature = core.stc(base.CallSignature);
+export const CallSignatureParameters = core.stc(base.CallSignatureParameters);
+export const ClassDeclaration = core.stc(base.ClassDeclaration);
+export const ClassDoc = core.stc(base.ClassDoc);
+export const ClassEnumDeclaration = core.stc(base.ClassEnumDeclaration);
+export const ClassInstantiation = core.stc(base.ClassInstantiation);
+export const ClassMethodDeclaration = core.stc(base.ClassMethodDeclaration);
+export const ConstructorDeclaration = core.stc(base.ConstructorDeclaration);
+export const DataclassDeclaration = core.stc(base.DataclassDeclaration);
+export const Declaration = core.stc(base.Declaration);
+export const DunderMethodDeclaration = core.stc(base.DunderMethodDeclaration);
+export const EnumMember = core.stc(base.EnumMember);
+export const ExceptionDoc = core.stc(base.ExceptionDoc);
+export const FunctionCallExpression = core.stc(base.FunctionCallExpression);
+export const FunctionDeclaration = core.stc(base.FunctionDeclaration);
+export const FunctionDoc = core.stc(base.FunctionDoc);
+export const FunctionalEnumDeclaration = core.stc(
+  base.FunctionalEnumDeclaration,
+);
+export const FutureStatement = core.stc(base.FutureStatement);
+export const GeneratorDoc = core.stc(base.GeneratorDoc);
+export const InlineDoc = core.stc(base.InlineDoc);
+export const LexicalScope = core.stc(base.LexicalScope);
+export const MemberExpression = core.stc(base.MemberExpression);
+export const MemberScope = core.stc(base.MemberScope);
+export const MethodDeclaration = core.stc(base.MethodDeclaration);
+export const MethodDoc = core.stc(base.MethodDoc);
+export const ModuleDoc = core.stc(base.ModuleDoc);
+export const PropertyDeclaration = core.stc(base.PropertyDeclaration);
+export const PropertyDoc = core.stc(base.PropertyDoc);
+export const PyDoc = core.stc(base.PyDoc);
+export const PyDocExample = core.stc(base.PyDocExample);
+export const PydanticClassDeclaration = core.stc(base.PydanticClassDeclaration);
+export const PythonBlock = core.stc(base.PythonBlock);
+export const Reference = core.stc(base.Reference);
+export const SimpleCommentBlock = core.stc(base.SimpleCommentBlock);
+export const SimpleInlineComment = core.stc(base.SimpleInlineComment);
+export const SourceFile = core.stc(base.SourceFile);
+export const StatementList = core.stc(base.StatementList);
+export const StaticMethodDeclaration = core.stc(base.StaticMethodDeclaration);
+export const TypeArguments = core.stc(base.TypeArguments);
+export const TypeRefContext = core.stc(base.TypeRefContext);
+export const TypeReference = core.stc(base.TypeReference);
+export const UnionTypeExpression = core.stc(base.UnionTypeExpression);
+export const VariableDeclaration = core.stc(base.VariableDeclaration);

@@ -1,5 +1,7 @@
 import { For, Indent, memo, type Children } from "@alloy-js/core";
 
+import { useRustFormatOptions } from "../context/format-options.js";
+
 /**
  * Props for {@link ValueExpression}.
  */
@@ -115,6 +117,8 @@ function formatRustNumber(value: number, asFloat: boolean): string {
  * ```
  */
 export function ValueExpression(props: ValueExpressionProps): Children {
+  const formatOptions = useRustFormatOptions();
+
   return memo((): Children => {
     const value = props.value;
 
@@ -136,17 +140,21 @@ export function ValueExpression(props: ValueExpressionProps): Children {
       }
 
       return (
-        <group>
+        <>
           vec![
-          <Indent softline trailingBreak>
-            <For each={value} comma line ender={<ifBreak>,</ifBreak>}>
-              {(item) => (
-                <ValueExpression value={item} asFloat={props.asFloat} />
-              )}
-            </For>
-          </Indent>
+          <group
+            maxWidth={value.length > 1 ? formatOptions.arrayWidth : undefined}
+          >
+            <Indent softline trailingBreak>
+              <For each={value} comma line ender={<ifBreak>,</ifBreak>}>
+                {(item) => (
+                  <ValueExpression value={item} asFloat={props.asFloat} />
+                )}
+              </For>
+            </Indent>
+          </group>
           ]
-        </group>
+        </>
       );
     }
     if (typeof value === "function") {

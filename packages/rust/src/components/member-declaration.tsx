@@ -212,7 +212,7 @@ export function MemberDeclaration(props: MemberDeclarationProps): Children {
 
   return (
     <CoreMemberDeclaration symbol={sym}>
-      <Show when={props.doc !== undefined}>
+      <Show when={Boolean(props.doc) && props.doc !== true}>
         {props.doc}
         <hbr />
       </Show>

@@ -1,4 +1,18 @@
-import { computed, For, Indent, Show, type Children } from "@alloy-js/core";
+import {
+  computed,
+  effect,
+  For,
+  Indent,
+  memo,
+  onCleanup,
+  Show,
+  untrack,
+  useContext,
+  type Children,
+} from "@alloy-js/core";
+
+import { useRustFormatOptions } from "../context/format-options.js";
+import { BlockLikeArgContext } from "./block-like-marker.js";
 
 /**
  * Props for {@link MacroCall}.
@@ -56,6 +70,7 @@ const MACRO_DELIMITERS: Record<
  * ```
  */
 export function MacroCall(props: MacroCallProps): Children {
+  const formatOptions = useRustFormatOptions();
   const delimiter = computed(() => props.delimiter ?? "paren");
   const delimiters = computed(() => MACRO_DELIMITERS[delimiter.value]);
   const hasArgsProp = computed(() => props.args !== undefined);
@@ -64,22 +79,59 @@ export function MacroCall(props: MacroCallProps): Children {
   const trailingEnder = computed(() =>
     props.trailingComma ? <ifBreak>,</ifBreak> : undefined,
   );
+  const maxWidth = computed(() => {
+    if (args.value.length <= 1) {
+      return undefined;
+    }
+    if (delimiter.value === "paren") {
+      return formatOptions.fnCallWidth;
+    }
+    if (delimiter.value === "bracket") {
+      return formatOptions.arrayWidth;
+    }
+    return undefined;
+  });
+
+  const reportBlockLike = useContext(BlockLikeArgContext);
+  if (reportBlockLike !== undefined) {
+    let cleanupReport: (() => void) | undefined;
+    effect(() => {
+      const shouldReport = delimiter.value === "brace";
+      if (shouldReport && cleanupReport === undefined) {
+        cleanupReport = reportBlockLike();
+      } else if (!shouldReport && cleanupReport !== undefined) {
+        cleanupReport();
+        cleanupReport = undefined;
+      }
+    });
+    onCleanup(() => {
+      cleanupReport?.();
+      cleanupReport = undefined;
+    });
+  }
 
   return (
-    <group>
+    <>
       {props.name}!{delimiter.value === "brace" && " "}
       {delimiters.value[0]}
       <Show when={hasArgs.value}>
-        <Indent softline trailingBreak>
-          <For each={args.value} comma line ender={trailingEnder.value}>
-            {(arg) => arg}
-          </For>
-        </Indent>
+        {memo(() => {
+          const cap = maxWidth.value;
+          return untrack(() => (
+            <group maxWidth={cap}>
+              <Indent softline trailingBreak>
+                <For each={args.value} comma line ender={trailingEnder.value}>
+                  {(arg) => arg}
+                </For>
+              </Indent>
+            </group>
+          ));
+        })}
       </Show>
       <Show when={!hasArgsProp.value && props.children !== undefined}>
-        {props.children}
+        <group>{props.children}</group>
       </Show>
       {delimiters.value[1]}
-    </group>
+    </>
   );
 }

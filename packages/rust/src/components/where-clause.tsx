@@ -64,6 +64,175 @@ function endsWithComma(value: Children): boolean {
   return typeof value === "string" && value.trimEnd().endsWith(",");
 }
 
+function flattenPredicateParts(value: Children): Children[] {
+  if (Array.isArray(value)) {
+    const out: Children[] = [];
+    for (const item of value) {
+      out.push(...flattenPredicateParts(item));
+    }
+    return out;
+  }
+  return [value];
+}
+
+interface SplitWherePredicate {
+  prefix: Children[];
+  bounds: Children[][];
+}
+
+function splitWherePredicateBounds(
+  predicate: Children,
+): SplitWherePredicate | undefined {
+  const parts = flattenPredicateParts(predicate);
+  const prefix: Children[] = [];
+  const bounds: Children[][] = [];
+  let currentBound: Children[] = [];
+  let foundColon = false;
+  let depth = 0;
+
+  for (const part of parts) {
+    if (typeof part !== "string") {
+      if (foundColon) {
+        currentBound.push(part);
+      } else {
+        prefix.push(part);
+      }
+      continue;
+    }
+
+    let cursor = 0;
+
+    if (!foundColon) {
+      for (let i = 0; i < part.length; i++) {
+        const ch = part[i];
+        if (ch === "<" || ch === "(" || ch === "[") {
+          depth++;
+        } else if (ch === ">" || ch === ")" || ch === "]") {
+          if (
+            !(
+              ch === ">" &&
+              i > 0 &&
+              (part[i - 1] === "-" || part[i - 1] === "=")
+            )
+          ) {
+            depth = Math.max(0, depth - 1);
+          }
+        } else if (ch === ":" && depth === 0) {
+          if (part[i + 1] === ":") {
+            i++;
+            continue;
+          }
+          let end = i + 1;
+          while (end < part.length && part[end] === " ") {
+            end++;
+          }
+          prefix.push(part.slice(0, end));
+          cursor = end;
+          foundColon = true;
+          break;
+        }
+      }
+
+      if (!foundColon) {
+        prefix.push(part);
+        continue;
+      }
+    }
+
+    let segmentStart = cursor;
+    for (let i = cursor; i < part.length; i++) {
+      const ch = part[i];
+      if (ch === "<" || ch === "(" || ch === "[") {
+        depth++;
+      } else if (ch === ">" || ch === ")" || ch === "]") {
+        if (
+          !(ch === ">" && i > 0 && (part[i - 1] === "-" || part[i - 1] === "="))
+        ) {
+          depth = Math.max(0, depth - 1);
+        }
+      } else if (
+        depth === 0 &&
+        ch === " " &&
+        part[i + 1] === "+" &&
+        part[i + 2] === " "
+      ) {
+        const before = part.slice(segmentStart, i);
+        if (before.length > 0) {
+          currentBound.push(before);
+        }
+        bounds.push(currentBound);
+        currentBound = [];
+        i += 2;
+        segmentStart = i + 1;
+      }
+    }
+
+    const tail = part.slice(segmentStart);
+    if (tail.length > 0) {
+      currentBound.push(tail);
+    }
+  }
+
+  if (!foundColon) {
+    return undefined;
+  }
+
+  if (currentBound.length > 0) {
+    bounds.push(currentBound);
+  }
+
+  if (bounds.length < 2) {
+    return undefined;
+  }
+
+  return { prefix, bounds };
+}
+
+/**
+ * Props for {@link WrappableWherePredicate}.
+ *
+ * @internal
+ */
+export interface WrappableWherePredicateProps {
+  predicate: Children;
+}
+
+/**
+ * Renders a single `where` predicate, wrapping top-level ` + ` bound lists
+ * onto double-indented lines when the predicate overflows `printWidth`.
+ *
+ * @internal
+ */
+export function WrappableWherePredicate(
+  props: WrappableWherePredicateProps,
+): Children {
+  const split = computed(() => splitWherePredicateBounds(props.predicate));
+
+  return (
+    <>
+      <Show when={split.value !== undefined}>
+        <group>
+          {split.value!.prefix}
+          <indent>
+            <For
+              each={split.value!.bounds}
+              joiner={
+                <>
+                  <br />
+                  {"+ "}
+                </>
+              }
+            >
+              {(bound) => bound}
+            </For>
+          </indent>
+        </group>
+      </Show>
+      <Show when={split.value === undefined}>{props.predicate}</Show>
+    </>
+  );
+}
+
 /**
  * Renders a Rust `where` clause in canonical `rustfmt` layout, placing
  * `where` on its own line followed by indented predicates.
@@ -106,11 +275,11 @@ export function WhereClause(props: WhereClauseProps): Children {
             hardline
             enderPunctuation={trailingComma.value}
           >
-            {(predicate) => predicate}
+            {(predicate) => <WrappableWherePredicate predicate={predicate} />}
           </For>
         </Show>
         <Show when={hasSingle.value}>
-          {props.children}
+          <WrappableWherePredicate predicate={props.children} />
           {trailingComma.value && !endsWithComma(props.children) && ","}
         </Show>
       </Indent>

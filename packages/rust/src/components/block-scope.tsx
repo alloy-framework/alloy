@@ -6,6 +6,10 @@ import {
 } from "@alloy-js/core";
 
 import {
+  BlockLikeArgContext,
+  useReportBlockLike,
+} from "./block-like-marker.js";
+import {
   LexicalScope,
   type LexicalScopePropsWithInfo,
   type LexicalScopePropsWithValue,
@@ -42,6 +46,8 @@ export type BlockScopeProps =
  * ```
  */
 export function BlockScope(props: BlockScopeProps): Children {
+  useReportBlockLike();
+
   const [blockProps, scopeProps] = splitProps(props, [
     "opener",
     "closer",
@@ -50,8 +56,10 @@ export function BlockScope(props: BlockScopeProps): Children {
   ]);
 
   return (
-    <LexicalScope {...scopeProps}>
-      <Block {...blockProps}>{blockProps.children}</Block>
-    </LexicalScope>
+    <BlockLikeArgContext.Provider value={undefined}>
+      <LexicalScope {...scopeProps}>
+        <Block {...blockProps}>{blockProps.children}</Block>
+      </LexicalScope>
+    </BlockLikeArgContext.Provider>
   );
 }

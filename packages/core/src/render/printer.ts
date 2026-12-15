@@ -576,15 +576,27 @@ export function printNodeToString(
   }
 
   function handleGroup(el: ElementNode, ind: Indent, mode: Mode): void {
-    const data = el.data as { shouldBreak?: boolean; id?: symbol } | undefined;
+    const data = el.data as
+      | { shouldBreak?: boolean; id?: symbol; maxWidth?: number }
+      | undefined;
     const broken = isGroupBroken(el);
     const groupId = data?.id;
+    const maxWidth = data?.maxWidth;
+    let resolvedMode: Mode = mode;
 
     switch (mode) {
       case MODE_FLAT: {
         if (!shouldRemeasure) {
-          // Stay flat (or step into break if shouldBreak).
-          const m: Mode = broken ? MODE_BREAK : MODE_FLAT;
+          // Stay flat (or step into break if shouldBreak or maxWidth exceeded).
+          let m: Mode = broken ? MODE_BREAK : MODE_FLAT;
+          if (m === MODE_FLAT && maxWidth !== undefined) {
+            const next: Cmd = { ind, mode: MODE_FLAT, frame: el };
+            if (!fits(next, [], maxWidth, false, groupModeMap, false)) {
+              m = MODE_BREAK;
+              shouldRemeasure = true;
+            }
+          }
+          resolvedMode = m;
           pushChildrenReversedAtMode(el, ind, m);
           break;
         }
@@ -603,19 +615,27 @@ export function printNodeToString(
         const next: Cmd = { ind, mode: MODE_FLAT, frame: el };
         const rem = width - pos;
         const hasLS = lineSuffix.length > 0;
-        if (!broken && fits(next, cmds, rem, hasLS, groupModeMap, false)) {
+        const fitsMaxWidth =
+          maxWidth === undefined ||
+          fits(next, [], maxWidth, false, groupModeMap, false);
+        if (
+          !broken &&
+          fitsMaxWidth &&
+          fits(next, cmds, rem, hasLS, groupModeMap, false)
+        ) {
           // Push children flat.
+          resolvedMode = MODE_FLAT;
           pushChildrenReversedAtMode(el, ind, MODE_FLAT);
         } else {
           // Push children broken.
+          resolvedMode = MODE_BREAK;
           pushChildrenReversedAtMode(el, ind, MODE_BREAK);
         }
         break;
       }
     }
     if (groupId) {
-      groupModeMap[groupId] =
-        cmds.length > 0 ? cmds[cmds.length - 1].mode : mode;
+      groupModeMap[groupId] = resolvedMode;
     }
   }
 

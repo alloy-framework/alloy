@@ -19,6 +19,7 @@ import {
 import { join } from "pathe";
 
 import {
+  RustFormatOptions as RustFormatOptionsProvider,
   useRustFormatOptions,
   type RustFormatOptions,
 } from "../context/format-options.js";
@@ -323,57 +324,64 @@ export function SourceFile(props: SourceFileProps): Children {
     tabWidth: props.tabWidth,
     useTabs: props.useTabs,
     insertFinalNewLine: props.insertFinalNewLine,
+    fnCallWidth: props.fnCallWidth,
+    arrayWidth: props.arrayWidth,
   });
 
   const hasHeader =
     props.headerComment !== undefined || props.header !== undefined;
 
   return (
-    <CoreSourceFile
-      path={props.path}
-      filetype="rust"
-      reference={Reference}
-      {...opts}
-      header={
-        hasHeader ? (
-          mainParentCrate ? (
-            memo(() => (
-              <Scope value={getMainScope()}>
+    <RustFormatOptionsProvider value={opts}>
+      <CoreSourceFile
+        path={props.path}
+        filetype="rust"
+        reference={Reference}
+        printWidth={opts.printWidth}
+        tabWidth={opts.tabWidth}
+        useTabs={opts.useTabs}
+        insertFinalNewLine={opts.insertFinalNewLine}
+        header={
+          hasHeader ? (
+            mainParentCrate ? (
+              memo(() => (
+                <Scope value={getMainScope()}>
+                  <SourceFileHeader
+                    header={props.header}
+                    headerComment={props.headerComment}
+                  />
+                </Scope>
+              ))
+            ) : (
+              <Scope value={staticScope!}>
                 <SourceFileHeader
                   header={props.header}
                   headerComment={props.headerComment}
                 />
               </Scope>
-            ))
-          ) : (
-            <Scope value={staticScope!}>
-              <SourceFileHeader
-                header={props.header}
-                headerComment={props.headerComment}
-              />
-            </Scope>
-          )
-        ) : undefined
-      }
-    >
-      {mainParentCrate ? (
-        memo(() => {
-          const activeScope = getMainScope();
-          return (
-            <Scope value={activeScope}>
-              <SourceFileBody scope={activeScope} doc={props.doc}>
-                {props.children}
-              </SourceFileBody>
-            </Scope>
-          );
-        })
-      ) : (
-        <Scope value={staticScope!}>
-          <SourceFileBody scope={staticScope!} doc={props.doc}>
-            {props.children}
-          </SourceFileBody>
-        </Scope>
-      )}
-    </CoreSourceFile>
+            )
+          ) : undefined
+        }
+      >
+        {mainParentCrate ? (
+          memo(() => {
+            const activeScope = getMainScope();
+            return (
+              <Scope value={activeScope}>
+                <SourceFileBody scope={activeScope} doc={props.doc}>
+                  {props.children}
+                </SourceFileBody>
+              </Scope>
+            );
+          })
+        ) : (
+          <Scope value={staticScope!}>
+            <SourceFileBody scope={staticScope!} doc={props.doc}>
+              {props.children}
+            </SourceFileBody>
+          </Scope>
+        )}
+      </CoreSourceFile>
+    </RustFormatOptionsProvider>
   );
 }

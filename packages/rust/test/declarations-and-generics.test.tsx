@@ -17,6 +17,8 @@ import {
   ConstDeclaration,
   CrateDirectory,
   createRustNamePolicy,
+  Declaration,
+  DocComment,
   EnumDeclaration,
   EnumVariant,
   Field,
@@ -230,10 +232,7 @@ it("renders traits with GATs, Self::Item internal resolution, wrappable supertra
   ).toRenderTo(`
     /// Storage repository.
     pub unsafe trait Repository<K>:
-        Send
-        + Sync
-        + Clone
-        + Debug
+        Send + Sync + Clone + Debug
     where
         K: Eq,
     {
@@ -599,5 +598,101 @@ it("handles global-path bounds lists, composed code bounds, and reactive descrip
   expect(printTree(tree, { tabWidth: 4 })).toBe(d`
     pub trait Iterator {}
     fn process<T: Sync, U: Iterator<Item = String>>() {}
+  `);
+});
+
+it("keeps empty {} intact on long struct headers, formats wrapped trait supertraits/braces like rustfmt, and skips falsy Declaration doc", () => {
+  const showDoc = false;
+
+  expect(
+    <Output>
+      <SourceFile path="lib.rs" printWidth={100}>
+        <List>
+          <StructDeclaration
+            name="VeryLongStructNameThatExceedsOneHundredCharactersAllByItselfSoWeCanSeeEmptyBraces0123456789"
+            pub
+            kind="struct"
+          />
+          <TraitDeclaration
+            name="ShortTrait"
+            pub
+            supertraits={["Send", "Sync", "Clone", "Debug"]}
+          />
+          <TraitDeclaration
+            name="MediumLongTraitNameThatWrapsSupertraitsOntoOneLine"
+            pub
+            supertraits={["Send", "Sync", "Clone", "Debug", "PartialEq"]}
+          />
+          <TraitDeclaration
+            name="SuperLongBoundsTrait"
+            pub
+            supertraits={[
+              "VeryLongSupertraitOne",
+              "VeryLongSupertraitTwo",
+              "VeryLongSupertraitThree",
+              "VeryLongSupertraitFour",
+              "VeryLongSupertraitFive",
+            ]}
+          />
+          <TraitDeclaration
+            name="SuperLongBoundsTraitWithMethod"
+            pub
+            supertraits={[
+              "VeryLongSupertraitOne",
+              "VeryLongSupertraitTwo",
+              "VeryLongSupertraitThree",
+              "VeryLongSupertraitFour",
+              "VeryLongSupertraitFive",
+            ]}
+          >
+            <FunctionDeclaration name="f" receiver="&self" />
+          </TraitDeclaration>
+          <TraitDeclaration
+            name="TraitWithWhere"
+            pub
+            supertraits={["Send", "Sync"]}
+            whereClause="Self: Sized"
+          />
+          <Declaration
+            name="NoDocBlankLine"
+            nameKind="struct"
+            pub
+            doc={showDoc && <DocComment>Hidden</DocComment>}
+          >
+            struct NoDocBlankLine;
+          </Declaration>
+        </List>
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    pub struct VeryLongStructNameThatExceedsOneHundredCharactersAllByItselfSoWeCanSeeEmptyBraces0123456789 {}
+    pub trait ShortTrait: Send + Sync + Clone + Debug {}
+    pub trait MediumLongTraitNameThatWrapsSupertraitsOntoOneLine:
+        Send + Sync + Clone + Debug + PartialEq
+    {
+    }
+    pub trait SuperLongBoundsTrait:
+        VeryLongSupertraitOne
+        + VeryLongSupertraitTwo
+        + VeryLongSupertraitThree
+        + VeryLongSupertraitFour
+        + VeryLongSupertraitFive
+    {
+    }
+    pub trait SuperLongBoundsTraitWithMethod:
+        VeryLongSupertraitOne
+        + VeryLongSupertraitTwo
+        + VeryLongSupertraitThree
+        + VeryLongSupertraitFour
+        + VeryLongSupertraitFive
+    {
+        fn f(&self);
+    }
+    pub trait TraitWithWhere: Send + Sync
+    where
+        Self: Sized,
+    {
+    }
+    pub struct NoDocBlankLine;
   `);
 });

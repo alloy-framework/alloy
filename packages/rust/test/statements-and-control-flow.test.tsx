@@ -15,12 +15,14 @@ import { expect, it } from "vitest";
 import {
   BlockExpression,
   BlockScope,
+  ClosureExpression,
   createRustNamePolicy,
   ElseClause,
   ElseIfClause,
   Field,
   FieldInit,
   ForExpression,
+  FunctionCallExpression,
   FunctionDeclaration,
   IfExpression,
   LetStatement,
@@ -569,6 +571,150 @@ it("reactively updates BlockExpression modifiers and LetStatement mutable/initia
     fn reactive() {
         unsafe {
             let mut count = 42;
+        }
+    }
+  `);
+});
+
+it("overflows single-expression MatchArm to a comma-free block while preserving block-like bodies and block={false}", () => {
+  const args61 = [
+    "aaaaaaaaaa",
+    "bbbbbbbbbb",
+    "cccccccccc",
+    "dddddddddd",
+    "eeeeeeeeeeeee",
+  ];
+
+  function WrappedStructBody() {
+    return (
+      <StructExpression type="MyStruct">
+        <List comma hardline enderPunctuation>
+          <FieldInit name="a">1</FieldInit>
+          <FieldInit name="b">2</FieldInit>
+        </List>
+      </StructExpression>
+    );
+  }
+
+  expect(
+    <Output>
+      <SourceFile path="lib.rs" printWidth={100}>
+        <FunctionDeclaration name="dispatch">
+          <MatchExpression expression="input">
+            <List>
+              <MatchArm pattern="Short">value + 1</MatchArm>
+              <MatchArm pattern="VeryLongPatternNameThatPushesThisMatchArmPastOneHundredColumnsInTotal">
+                some_long_expression_call(arg1, arg2)
+              </MatchArm>
+              <MatchArm
+                pattern="GuardedLongPatternNameThatPushesThisMatchArmPastOneHundredColumns"
+                guard="is_ready(ctx)"
+              >
+                compute_result(arg1)
+              </MatchArm>
+              <MatchArm
+                pattern="VeryLongPatternNameThatExplicitlyDisablesBlockWrappingViaFalseProp"
+                block={false}
+              >
+                keep_inline_expression(arg1, arg2)
+              </MatchArm>
+              <MatchArm pattern="CappedCall">
+                <FunctionCallExpression target="foo" args={args61} />
+              </MatchArm>
+              <MatchArm pattern="NestedMatch">
+                <MatchExpression expression="y">
+                  <List>
+                    <MatchArm pattern="1">2</MatchArm>
+                    <MatchArm pattern="_">3</MatchArm>
+                  </List>
+                </MatchExpression>
+              </MatchArm>
+              <MatchArm pattern="IfBody">
+                <IfExpression condition="cond">1</IfExpression>
+                <ElseClause>2</ElseClause>
+              </MatchArm>
+              <MatchArm pattern="StructBody">
+                <StructExpression type="MyStruct">
+                  <List comma hardline enderPunctuation>
+                    <FieldInit name="a">1</FieldInit>
+                    <FieldInit name="b">2</FieldInit>
+                  </List>
+                </StructExpression>
+              </MatchArm>
+              <MatchArm pattern="WrappedStructBody">
+                <WrappedStructBody />
+              </MatchArm>
+              <MatchArm pattern="WrappedNestedCallStruct">
+                <FunctionCallExpression
+                  target="NonTransformVerdict::Deny"
+                  args={[
+                    <FunctionCallExpression
+                      target="Box::new"
+                      args={[<WrappedStructBody />]}
+                    />,
+                  ]}
+                />
+              </MatchArm>
+              <MatchArm pattern="ClosureCall">
+                <FunctionCallExpression
+                  target="apply"
+                  args={[
+                    <ClosureExpression parameters={["x"]}>
+                      <List>
+                        <LetStatement name="y">x + 1</LetStatement>y
+                      </List>
+                    </ClosureExpression>,
+                  ]}
+                />
+              </MatchArm>
+            </List>
+          </MatchExpression>
+        </FunctionDeclaration>
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    fn dispatch() {
+        match input {
+            Short => value + 1,
+            VeryLongPatternNameThatPushesThisMatchArmPastOneHundredColumnsInTotal => {
+                some_long_expression_call(arg1, arg2)
+            }
+            GuardedLongPatternNameThatPushesThisMatchArmPastOneHundredColumns if is_ready(ctx) => {
+                compute_result(arg1)
+            }
+            VeryLongPatternNameThatExplicitlyDisablesBlockWrappingViaFalseProp => keep_inline_expression(arg1, arg2),
+            CappedCall => foo(
+                aaaaaaaaaa,
+                bbbbbbbbbb,
+                cccccccccc,
+                dddddddddd,
+                eeeeeeeeeeeee,
+            ),
+            NestedMatch => match y {
+                1 => 2,
+                _ => 3,
+            },
+            IfBody => if cond {
+                1
+            } else {
+                2
+            },
+            StructBody => MyStruct {
+                a: 1,
+                b: 2,
+            },
+            WrappedStructBody => MyStruct {
+                a: 1,
+                b: 2,
+            },
+            WrappedNestedCallStruct => NonTransformVerdict::Deny(Box::new(MyStruct {
+                a: 1,
+                b: 2,
+            })),
+            ClosureCall => apply(|x| {
+                let y = x + 1;
+                y
+            }),
         }
     }
   `);

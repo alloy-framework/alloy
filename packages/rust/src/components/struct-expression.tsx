@@ -23,6 +23,10 @@ import { useRustNamePolicy } from "../name-policy.js";
 import { useRustScopeIfPresent } from "../scopes/contexts.js";
 import { validateMemberVisibility } from "../symbols/reference.jsx";
 import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
+import {
+  BlockLikeArgContext,
+  useReportBlockLike,
+} from "./block-like-marker.js";
 import { flattenMeaningfulChildren } from "./expression-utils.js";
 
 /**
@@ -170,6 +174,8 @@ function hasTrailingComma(items: Children[]): boolean {
  * ```
  */
 export function StructExpression(props: StructExpressionProps): Children {
+  useReportBlockLike();
+
   const TypeSlot = createSymbolSlot();
   const InnerSymbolSlot = createSymbolSlot();
   const FieldsSlot = createContentSlot();
@@ -184,7 +190,7 @@ export function StructExpression(props: StructExpressionProps): Children {
   });
 
   return (
-    <>
+    <BlockLikeArgContext.Provider value={undefined}>
       <TypeSlot>{props.type}</TypeSlot>{" "}
       <Block>
         <InnerSymbolSlot>
@@ -196,7 +202,7 @@ export function StructExpression(props: StructExpressionProps): Children {
           <Show when={hasSpread.value}>..{props.spread}</Show>
         </InnerSymbolSlot>
       </Block>
-    </>
+    </BlockLikeArgContext.Provider>
   );
 }
 

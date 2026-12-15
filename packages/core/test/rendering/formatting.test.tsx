@@ -17,6 +17,106 @@ describe("group", () => {
       `,
     );
   });
+
+  it("breaks when flat content exceeds maxWidth even if printWidth allows it", () => {
+    expect(
+      <>
+        call(
+        <group maxWidth={10}>
+          <indent>
+            <sbr />
+            12345,
+            <br />
+            678
+          </indent>
+          <sbr />
+        </group>
+        )
+      </>,
+    ).toRenderTo(`call(12345, 678)`, { printWidth: 80 });
+
+    expect(
+      <>
+        call(
+        <group maxWidth={10}>
+          <indent>
+            <sbr />
+            12345,
+            <br />
+            6789
+          </indent>
+          <sbr />
+        </group>
+        )
+      </>,
+    ).toRenderTo(
+      `
+        call(
+          12345,
+          6789
+        )
+      `,
+      { printWidth: 80 },
+    );
+  });
+
+  it("still breaks on printWidth when flat content fits within maxWidth", () => {
+    expect(
+      <>
+        long_prefix(
+        <group maxWidth={20}>
+          <indent>
+            <sbr />
+            alpha,
+            <br />
+            beta
+          </indent>
+          <sbr />
+        </group>
+        )
+      </>,
+    ).toRenderTo(
+      `
+        long_prefix(
+          alpha,
+          beta
+        )
+      `,
+      { printWidth: 20 },
+    );
+  });
+
+  it("enforces maxWidth when nested inside an already-flat parent group", () => {
+    const innerId = Symbol("inner");
+    expect(
+      <group>
+        pat{" => "}
+        <ifBreak>{"{"}</ifBreak>
+        foo(
+        <group id={innerId} maxWidth={10}>
+          <indent>
+            <sbr />
+            12345,
+            <br />
+            67890
+          </indent>
+          <sbr />
+        </group>
+        )<ifBreak flatContents=",">{"}"}</ifBreak>
+        <ifBreak groupId={innerId} flatContents="">
+          {" /* broken */"}
+        </ifBreak>
+      </group>,
+    ).toRenderTo(
+      `
+        pat => foo(
+          12345,
+          67890
+        ), /* broken */
+      `,
+      { printWidth: 80 },
+    );
+  });
 });
 describe("indent", () => {
   it("indents its children", () => {

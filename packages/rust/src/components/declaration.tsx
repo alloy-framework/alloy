@@ -227,7 +227,7 @@ export function Declaration(props: DeclarationProps): Children {
 
   return (
     <CoreDeclaration symbol={sym}>
-      <Show when={props.doc !== undefined}>
+      <Show when={Boolean(props.doc) && props.doc !== true}>
         {props.doc}
         <hbr />
       </Show>

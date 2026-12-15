@@ -10,11 +10,13 @@ import {
   Scope,
   Show,
   Switch,
+  useContext,
   type Children,
 } from "@alloy-js/core";
 
 import type { ParameterDescriptor } from "../parameter-descriptor.js";
 import { createFunctionScope } from "../scopes/factories.js";
+import { BlockLikeArgContext } from "./block-like-marker.js";
 import { analyzeBodyChildren } from "./expression-utils.js";
 import { Parameter } from "./parameters.jsx";
 
@@ -183,56 +185,76 @@ export function ClosureExpression(props: ClosureExpressionProps): Children {
     return analysis.value.needsBlock;
   });
 
+  const reportBlockLike = useContext(BlockLikeArgContext);
+  if (reportBlockLike !== undefined) {
+    let cleanupReport: (() => void) | undefined;
+    effect(() => {
+      const shouldReport = useBlock.value || analysis.value.isExplicitBlock;
+      if (shouldReport && cleanupReport === undefined) {
+        cleanupReport = reportBlockLike();
+      } else if (!shouldReport && cleanupReport !== undefined) {
+        cleanupReport();
+        cleanupReport = undefined;
+      }
+    });
+    onCleanup(() => {
+      cleanupReport?.();
+      cleanupReport = undefined;
+    });
+  }
+
   return (
-    <Scope value={fnScope}>
-      {props.async && "async "}
-      {props.move && "move "}
-      <group>
-        |
-        <Show when={normalizedParams.value.length > 0}>
-          <Indent softline trailingBreak>
-            <For
-              each={normalizedParams.value}
-              comma
-              line
-              ender={<ifBreak>,</ifBreak>}
-            >
-              {(entry) =>
-                entry.kind === "descriptor" ? (
-                  <Parameter
-                    name={entry.descriptor.name}
-                    type={entry.descriptor.type}
-                    refkey={entry.descriptor.refkey}
-                    doc={entry.descriptor.doc}
-                    mutable={entry.descriptor.mutable}
-                    pattern={entry.descriptor.pattern}
-                  />
-                ) : (
-                  <>
-                    {entry.descriptor.pattern}
-                    <Show when={entry.descriptor.type !== undefined}>
-                      {": "}
-                      {entry.descriptor.type}
-                    </Show>
-                  </>
-                )
-              }
-            </For>
-          </Indent>
+    <BlockLikeArgContext.Provider value={undefined}>
+      <Scope value={fnScope}>
+        {props.async && "async "}
+        {props.move && "move "}
+        <group>
+          |
+          <Show when={normalizedParams.value.length > 0}>
+            <Indent softline trailingBreak>
+              <For
+                each={normalizedParams.value}
+                comma
+                line
+                ender={<ifBreak>,</ifBreak>}
+              >
+                {(entry) =>
+                  entry.kind === "descriptor" ? (
+                    <Parameter
+                      name={entry.descriptor.name}
+                      type={entry.descriptor.type}
+                      refkey={entry.descriptor.refkey}
+                      doc={entry.descriptor.doc}
+                      mutable={entry.descriptor.mutable}
+                      pattern={entry.descriptor.pattern}
+                    />
+                  ) : (
+                    <>
+                      {entry.descriptor.pattern}
+                      <Show when={entry.descriptor.type !== undefined}>
+                        {": "}
+                        {entry.descriptor.type}
+                      </Show>
+                    </>
+                  )
+                }
+              </For>
+            </Indent>
+          </Show>
+          |
+        </group>
+        <Show when={props.returnType !== undefined}>
+          {" -> "}
+          {props.returnType}
         </Show>
-        |
-      </group>
-      <Show when={props.returnType !== undefined}>
-        {" -> "}
-        {props.returnType}
-      </Show>
-      <Switch>
-        <Match when={useBlock.value}>
-          {" "}
-          <Block>{props.children}</Block>
-        </Match>
-        <Match when={!analysis.value.isEmpty}> {props.children}</Match>
-      </Switch>
-    </Scope>
+        <Switch>
+          <Match when={useBlock.value}>
+            {" "}
+            <Block>{props.children}</Block>
+          </Match>
+          <Match when={!analysis.value.isEmpty}> {props.children}</Match>
+        </Switch>
+      </Scope>
+    </BlockLikeArgContext.Provider>
   );
 }

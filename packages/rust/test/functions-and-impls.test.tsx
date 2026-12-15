@@ -867,3 +867,82 @@ it("wraps long type parameters, function parameters, and where clauses under nar
     }
   `);
 });
+
+it("formats empty ImplBlock headers and where clauses like rustfmt while keeping non-empty impl where clauses intact", () => {
+  const tRef1 = refkey();
+  const tRef2 = refkey();
+  const tRef3 = refkey();
+  const tRef4 = refkey();
+
+  expect(
+    <Output>
+      <SourceFile path="lib.rs" printWidth={100}>
+        <List>
+          <ImplBlock type="VeryLongStructNameThatExceedsOneHundredCharactersAllByItselfSoWeCanSeeEmptyImplBraces01234567890" />
+          <ImplBlock
+            type={tRef1}
+            trait="ShortTrait"
+            typeParameters={[{ name: "T", refkey: tRef1 }]}
+            whereClause={[code`${tRef1}: Send + ?Sized`]}
+          />
+          <ImplBlock
+            type={tRef2}
+            trait="VeryLongTraitNameForBlanketImplThatExceedsOneHundredColumnsInTotal"
+            typeParameters={[{ name: "T", refkey: tRef2 }]}
+            whereClause={[code`${tRef2}: VeryLongBoundOne + ?Sized`]}
+          />
+          <ImplBlock
+            type={tRef3}
+            trait="LongTraitName"
+            typeParameters={[{ name: "T", refkey: tRef3 }]}
+            whereClause={[
+              code`${tRef3}: VeryLongBoundOne + VeryLongBoundTwo + VeryLongBoundThree + VeryLongBoundFour + VeryLongBoundFive + ?Sized`,
+            ]}
+          />
+          <ImplBlock
+            type="T"
+            trait="ShortTrait"
+            typeParameters={["T", "U"]}
+            whereClause={["T: Send", "U: Sync"]}
+          />
+          <ImplBlock
+            type={tRef4}
+            trait="ShortTrait"
+            typeParameters={[{ name: "T", refkey: tRef4 }]}
+            whereClause={[code`${tRef4}: Send + ?Sized`]}
+          >
+            <FunctionDeclaration name="f" receiver="&self" />
+          </ImplBlock>
+        </List>
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    impl VeryLongStructNameThatExceedsOneHundredCharactersAllByItselfSoWeCanSeeEmptyImplBraces01234567890 {}
+    impl<T> ShortTrait for T where T: Send + ?Sized {}
+    impl<T> VeryLongTraitNameForBlanketImplThatExceedsOneHundredColumnsInTotal for T where
+        T: VeryLongBoundOne + ?Sized
+    {
+    }
+    impl<T> LongTraitName for T where
+        T: VeryLongBoundOne
+            + VeryLongBoundTwo
+            + VeryLongBoundThree
+            + VeryLongBoundFour
+            + VeryLongBoundFive
+            + ?Sized
+    {
+    }
+    impl<T, U> ShortTrait for T
+    where
+        T: Send,
+        U: Sync,
+    {
+    }
+    impl<T> ShortTrait for T
+    where
+        T: Send + ?Sized,
+    {
+        fn f(&self) {}
+    }
+  `);
+});

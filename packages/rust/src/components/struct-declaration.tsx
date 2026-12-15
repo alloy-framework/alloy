@@ -1,5 +1,4 @@
 import {
-  Block,
   computed,
   createContentSlot,
   effect,
@@ -29,6 +28,7 @@ import {
   type AttributeInput,
   type AttributeTarget,
 } from "./attribute.jsx";
+import { DeclarationBlock } from "./declaration-block.jsx";
 import { Declaration } from "./declaration.jsx";
 import { DocCommentHeader, toDocCommentNode } from "./doc-comment.jsx";
 import { MemberScope } from "./member-scope.jsx";
@@ -315,12 +315,10 @@ export function StructDeclaration(props: StructDeclarationProps): Children {
             whereClause={props.whereClause}
             trailingComma
           />
-          <Show when={hasWhere.value}>
-            <hbr />
-          </Show>
-          <Show when={!hasWhere.value}> </Show>
           <MemberScope value={structScope}>
-            <Block>{props.children}</Block>
+            <DeclarationBlock newline={hasWhere.value}>
+              {props.children}
+            </DeclarationBlock>
           </MemberScope>
         </Show>
         <Show when={explicitKind.value === "auto"}>

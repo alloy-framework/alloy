@@ -31,9 +31,10 @@ Format options ([`printWidth`, `tabWidth`, `useTabs`](api/types/CommonFormatOpti
 // Doesn't fit: each on its own line
 ```
 
-A group breaks if it contains `<hbr />`, `<lbr />`, `<breakParent />`, or has `shouldBreak`.
+A group breaks if it contains `<hbr />`, `<lbr />`, `<breakParent />`, has `shouldBreak`, or has `maxWidth` and its own flat content exceeds `maxWidth`.
 
 - **`id`** — names the group for `<ifBreak>` / `<indentIfBreak>`.
+- **`maxWidth`** — breaks the group if its own flat content exceeds this width, even when the enclosing line fits within `printWidth`.
 - **`<breakParent />`** — forces all parent groups to break.
 
 ### Indentation

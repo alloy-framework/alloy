@@ -114,16 +114,18 @@ describe("alloyJsxTransform", () => {
         arrowField = () => <Widget val={this.x} />;
         constructor() {
           const make = () => <Widget val={this.x} />;
-          super();
-          this.v = make();
+          const rootTag = (super(), <this.Comp />);
+          const withProp = (super(), <Widget val={this.x} />);
+          this.v = [make(), rootTag, withProp];
         }
         render(a = <Widget val={this.x} />) {
-          return <this.Comp val={this.y} />;
+          return <this.Comp val={this.y}><this.Child /></this.Comp>;
         }
       }
     `);
     // Class field arrow and default param must not hoist `const _self$ = this`
-    // above `class C`, and constructor arrow must not hoist before `super()`.
+    // above `class C`, and constructor captures must stay expression-local
+    // rather than hoisting before `super()`.
     expect(out.indexOf("class C")).toBeLessThan(out.indexOf("const _self$"));
     expect(out).toMatch(
       /arrowField = \(\) => \(\(\) => \{\s*const _self\$\d* = this;/,
@@ -131,8 +133,22 @@ describe("alloyJsxTransform", () => {
     expect(out).toMatch(
       /const make = \(\) => \(\(\) => \{\s*const _self\$\d* = this;/,
     );
+    expect(out).toContain(
+      "const rootTag = (super(), _$createComponent(this.Comp, {}));",
+    );
+    expect(out).toMatch(
+      /const withProp = \(super\(\), \(\(\) => \{\s*const _self\$\d* = this;/,
+    );
     expect(out).toMatch(/render\(a = \(\(\) => \{\s*const _self\$\d* = this;/);
-    expect(out).toMatch(/_\$createComponent\(_self\$\d+\.Comp,/);
+    expect(out).toContain("_$createComponent(this.Comp,");
+    expect(out).toMatch(/_\$createComponent\(_self\$\d+\.Child, \{\}\)/);
+  });
+
+  it("preserves non-breaking space entities when preserveWhitespace is false", () => {
+    const out = compile("const x = <Widget>a&nbsp;  b</Widget>;", {
+      preserveWhitespace: false,
+    });
+    expect(out).toContain('children: "a\\xA0 b"');
   });
 
   it("emits source info on components only and names memo expressions when addSourceInfo is true", () => {

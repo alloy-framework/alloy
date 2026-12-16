@@ -14,9 +14,9 @@
  * Alloy only targets its own `AlloyNode` runtime, never DOM templates, SSR,
  * hydration, event delegation, or HTML nesting validation. Owning this small,
  * typed Babel 8 plugin drops ~20k lines of forked SolidJS code, Rollup/CJS
- * bundling, HTML-entity/validation dependencies, and Babel 7 peer conflicts,
- * while letting Alloy emit clean runtime code directly (e.g. source info only
- * on components, no Solid `ref` rewriting, accurate single-child memo checks).
+ * bundling, and HTML-entity/validation dependencies, while letting Alloy emit
+ * clean runtime code directly (e.g. source info only on components, no Solid
+ * `ref` rewriting, accurate single-child memo checks).
  *
  * **How it works:** Runs in the same Babel pass after `@alloy-js/babel-plugin`
  * (whitespace normalization and `.jsx` → `.js` rewrites). For each root
@@ -622,7 +622,6 @@ function transformThis(
     }
   };
 
-  if (path.isJSXElement()) replaceJSXThis(path);
   path.traverse({
     ThisExpression(p) {
       if (sameThis(p)) p.replaceWith(t.cloneNode(getId(p)));
@@ -635,8 +634,11 @@ function transformThis(
     const decl = t.variableDeclaration("const", [
       t.variableDeclarator(thisId, t.thisExpression()),
     ]);
+    const inConstructor =
+      parent?.path.isClassMethod() && parent.path.node.kind === "constructor";
     const stmt = path.getStatementParent();
     let canHoist = Boolean(
+      !inConstructor &&
       stmt?.parentPath?.isBlockParent() &&
       !stmt.isFunction() &&
       !stmt.isClass(),
@@ -677,11 +679,11 @@ function trimWhitespace(text: string): string {
   if (/\n/.test(out)) {
     out = out
       .split("\n")
-      .map((line, i) => (i ? line.replace(/^\s*/g, "") : line))
-      .filter((line) => !/^\s*$/.test(line))
+      .map((line, i) => (i ? line.replace(/^[ \t]*/g, "") : line))
+      .filter((line) => !/^[ \t]*$/.test(line))
       .join(" ");
   }
-  return out.replace(/\s+/g, " ");
+  return out.replace(/[ \t]+/g, " ");
 }
 
 function unwrapTS(node: t.Node): t.Node {

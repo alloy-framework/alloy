@@ -1,6 +1,14 @@
 import alloyTransform from "@alloy-js/babel-plugin";
-import jsxTransform from "@alloy-js/babel-plugin-jsx-dom-expressions";
 import type { PluginItem } from "@babel/core";
+
+import jsxTransform, {
+  type AlloyJsxTransformOptions,
+} from "./jsx-transform.js";
+
+export {
+  default as alloyJsxTransform,
+  type AlloyJsxTransformOptions,
+} from "./jsx-transform.js";
 
 /** Options accepted by the Alloy Babel preset. */
 export interface AlloyPresetOptions {
@@ -8,7 +16,10 @@ export interface AlloyPresetOptions {
   alloyModuleName?: string;
   /** Module name providing the JSX runtime. @default "@alloy-js/core/jsx-runtime" */
   moduleName?: string;
-  /** Code generation mode passed to the JSX transform. @default "universal" */
+  /**
+   * Code generation mode (kept for backwards compatibility; ignored).
+   * @deprecated Alloy only generates reactive runtime calls.
+   */
   generate?: string;
   /** Whether to wrap conditional expressions. @default true */
   wrapConditionals?: boolean;
@@ -35,34 +46,21 @@ export default function alloyPreset(
 ): { plugins: PluginItem[] } {
   const envMode = process.env.BABEL_ENV ?? process.env.NODE_ENV;
   const inferredDev = envMode === undefined ? true : envMode !== "production";
-  const defaultOptions = {
-    alloyModuleName: "@alloy-js/core",
-    moduleName: "@alloy-js/core/jsx-runtime",
-    generate: "universal",
-    wrapConditionals: true,
-    preserveWhitespace: true,
+
+  const jsxOptions: AlloyJsxTransformOptions = {
+    moduleName: options.moduleName ?? "@alloy-js/core/jsx-runtime",
+    wrapConditionals: options.wrapConditionals ?? true,
+    preserveWhitespace: options.preserveWhitespace ?? true,
+    addSourceInfo: options.addSourceInfo ?? options.dev ?? inferredDev,
   };
 
-  const jsxOptions = {
-    ...defaultOptions,
-    ...options,
-  } as Record<string, unknown>;
-  if (options.addSourceInfo === undefined) {
-    if (options.dev !== undefined) {
-      jsxOptions.addSourceInfo = options.dev;
-    } else {
-      jsxOptions.addSourceInfo = inferredDev;
-    }
-  }
-
-  // `@babel/core`'s `PluginItem` type does not model the Alloy plugins' custom
-  // option objects, so assert comparability here.
+  // `@babel/core`'s `PluginItem` type does not model custom plugin option
+  // objects, so assert compatibility here.
   const plugins = [
     [
       alloyTransform,
       {
-        alloyModuleName:
-          options.alloyModuleName ?? defaultOptions.alloyModuleName,
+        alloyModuleName: options.alloyModuleName ?? "@alloy-js/core",
         legacyWhitespace: options.legacyWhitespace,
       },
     ],

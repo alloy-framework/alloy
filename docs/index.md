@@ -38,8 +38,7 @@ Each language package provides JSX components for emitting that language's synta
 
 - **`@alloy-js/create`** — project scaffolding (`npm init @alloy-js`).
 - **`@alloy-js/cli`** — build and watch Alloy projects.
-- **`@alloy-js/babel-plugin-jsx-dom-expressions`** — core JSX transform.
 - **`@alloy-js/babel-plugin`** — whitespace-preserving JSX preprocessing and import normalization.
-- **`@alloy-js/babel-preset`** — bundles the JSX transform and Alloy preprocessing plugins.
+- **`@alloy-js/babel-preset`** — Babel preset combining Alloy's whitespace preprocessing and reactive JSX runtime transform.
 - **`@alloy-js/rollup-plugin`** — Rollup integration for the JSX transform.
 - **`@alloy-js/trace-cli`** — inspect Alloy trace files.

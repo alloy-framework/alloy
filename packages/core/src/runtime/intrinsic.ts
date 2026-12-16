@@ -16,10 +16,17 @@ import type { Children } from "./component.js";
 export interface IntrinsicElements {
   /**
    * Attempt to render the children on a single line if possible. If a group
-   * contains `<breakParent />` or a hard line, or if the group exceeds the
-   * print width, all linebreaks in the group will be broken.
+   * contains `<breakParent />` or a hard line, if the group exceeds the
+   * print width, or if a finite nonnegative `maxWidth` is specified and the
+   * group's own flat content up to its first forced break exceeds `maxWidth`,
+   * all linebreaks in the group will be broken.
    */
-  group: { shouldBreak?: boolean; id?: symbol; children: Children };
+  group: {
+    shouldBreak?: boolean;
+    id?: symbol;
+    maxWidth?: number;
+    children: Children;
+  };
 
   /**
    * A regular line break. This will break if the line exceeds the print

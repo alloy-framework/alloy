@@ -1,0 +1,41 @@
+{
+  "name": "rust-example",
+  "version": "1.0.0",
+  "author": "",
+  "description": "Data-driven Rust client crate emitter sample built with @alloy-js/rust.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alloy-framework/alloy.git"
+  },
+  "main": "./dist/src/index.js",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@alloy-js/core": "workspace:~",
+    "@alloy-js/rust": "workspace:~"
+  },
+  "devDependencies": {
+    "@alloy-js/cli": "workspace:~",
+    "@alloy-js/rollup-plugin": "workspace:~",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "alloy build",
+    "clean": "rimraf dist/ .temp/ alloy-output/ output/",
+    "generate": "alloy build && node ./dist/src/generate.js",
+    "test": "vitest run",
+    "test:watch": "vitest -w",
+    "watch": "alloy build --watch"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/src/index.js",
+      "types": "./dist/src/index.d.ts"
+    }
+  }
+}

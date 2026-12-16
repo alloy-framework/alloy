@@ -12,6 +12,7 @@ import {
   type Refkeyable,
 } from "@alloy-js/core";
 
+import { useRustFormatOptions } from "../context/format-options.js";
 import { useRustScope } from "../scopes/contexts.js";
 import { RustTraitImplScope } from "../scopes/rust-trait-impl-scope.js";
 import { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
@@ -208,19 +209,22 @@ interface CallArgsProps {
 }
 
 function CallArgs(props: CallArgsProps): Children {
+  const formatOptions = useRustFormatOptions();
   const args = computed(() => props.args);
   return (
-    <group>
+    <>
       (<Show when={args.value.length === 1}>{args.value[0]}</Show>
       <Show when={args.value.length > 1}>
-        <Indent softline trailingBreak>
-          <For each={args.value} comma line ender={<ifBreak>,</ifBreak>}>
-            {(arg) => arg}
-          </For>
-        </Indent>
+        <group maxWidth={formatOptions.fnCallWidth}>
+          <Indent softline trailingBreak>
+            <For each={args.value} comma line ender={<ifBreak>,</ifBreak>}>
+              {(arg) => arg}
+            </For>
+          </Indent>
+        </group>
       </Show>
       )
-    </group>
+    </>
   );
 }
 

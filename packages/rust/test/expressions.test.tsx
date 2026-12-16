@@ -8,6 +8,7 @@ import {
   refkey,
   render,
   renderTree,
+  Show,
 } from "@alloy-js/core";
 import { d } from "@alloy-js/core/testing";
 import { expect, it } from "vitest";
@@ -15,6 +16,7 @@ import { expect, it } from "vitest";
 import * as stc from "../src/components/stc/index.js";
 import {
   AccessExpression,
+  ArrayExpression,
   BlockExpression,
   BlockScope,
   ClosureExpression,
@@ -1001,4 +1003,440 @@ it("preserves self. and Self:: qualification for fields/methods and rejects out-
   ).toThrow(
     /Cannot reference local symbol 'secret' outside its enclosing lexical scope/,
   );
+});
+
+it("enforces rustfmt 60-col fnCallWidth/arrayWidth caps on calls, macros, and ArrayExpression", () => {
+  // 5 items whose interior `"a"*10, "b"*10, "c"*10, "d"*10, "e"*12` is exactly 60 chars
+  // and `"e"*13` is 61 chars (excluding enclosing delimiters).
+  const items60 = [
+    "aaaaaaaaaa",
+    "bbbbbbbbbb",
+    "cccccccccc",
+    "dddddddddd",
+    "eeeeeeeeeeee",
+  ];
+  const items61 = [
+    "aaaaaaaaaa",
+    "bbbbbbbbbb",
+    "cccccccccc",
+    "dddddddddd",
+    "eeeeeeeeeeeee",
+  ];
+  const single65 = `"${"x".repeat(63)}"`;
+
+  expect(
+    <Output>
+      <SourceFile path="lib.rs" printWidth={100}>
+        <FunctionDeclaration name="caps">
+          <List>
+            <FunctionCallExpression target="foo" args={items60} />
+            <FunctionCallExpression target="foo" args={items61} />
+            <FunctionCallExpression target="single" args={[single65]} />
+            <MacroCall name="bar" args={items60} />
+            <MacroCall name="bar" args={items61} />
+            <MacroCall
+              name="vec"
+              delimiter="bracket"
+              args={items60}
+              trailingComma
+            />
+            <MacroCall
+              name="vec"
+              delimiter="bracket"
+              args={items61}
+              trailingComma
+            />
+            <MacroCall name="brace" delimiter="brace" args={items61} />
+            <ArrayExpression />
+            <ArrayExpression items={[]}>ignored</ArrayExpression>
+            <ArrayExpression items={[single65]} />
+            <ArrayExpression items={items60} />
+            <ArrayExpression items={items61} />
+            <ArrayExpression>0; 16</ArrayExpression>
+            {stc.ArrayExpression({ items: ["1", "2", "3"] })}
+          </List>
+        </FunctionDeclaration>
+      </SourceFile>
+      <SourceFile
+        path="custom.rs"
+        printWidth={100}
+        fnCallWidth={10}
+        arrayWidth={10}
+      >
+        <List>
+          <FunctionCallExpression target="foo" args={["alpha", "beta"]} />
+          <ArrayExpression items={["alpha", "beta"]} />
+        </List>
+      </SourceFile>
+      <SourceFile
+        path="uncapped.rs"
+        printWidth={100}
+        fnCallWidth={Number.POSITIVE_INFINITY}
+        arrayWidth={Number.POSITIVE_INFINITY}
+      >
+        <List>
+          <FunctionCallExpression target="foo" args={items61} />
+          <ArrayExpression items={items61} />
+        </List>
+      </SourceFile>
+    </Output>,
+  ).toRenderTo({
+    "lib.rs": d`
+      fn caps() {
+          foo(aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeeeee)
+          foo(
+              aaaaaaaaaa,
+              bbbbbbbbbb,
+              cccccccccc,
+              dddddddddd,
+              eeeeeeeeeeeee,
+          )
+          single("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+          bar!(aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeeeee)
+          bar!(
+              aaaaaaaaaa,
+              bbbbbbbbbb,
+              cccccccccc,
+              dddddddddd,
+              eeeeeeeeeeeee
+          )
+          vec![aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeeeee]
+          vec![
+              aaaaaaaaaa,
+              bbbbbbbbbb,
+              cccccccccc,
+              dddddddddd,
+              eeeeeeeeeeeee,
+          ]
+          brace! {aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeeeeee}
+          []
+          []
+          ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
+          [aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeeeee]
+          [
+              aaaaaaaaaa,
+              bbbbbbbbbb,
+              cccccccccc,
+              dddddddddd,
+              eeeeeeeeeeeee,
+          ]
+          [0; 16]
+          [1, 2, 3]
+      }
+    `,
+    "custom.rs": d`
+      foo(
+          alpha,
+          beta,
+      )
+      [
+          alpha,
+          beta,
+      ]
+    `,
+    "uncapped.rs": d`
+      foo(aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeeeeee)
+      [aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeeeeee]
+    `,
+  });
+});
+
+it("breaks standalone 1-arg calls at printWidth, nested paren MacroCalls at fnCallWidth, and hugs block-like single items without remounting", () => {
+  // S::Error::custom("...") interior length: 16 + 1 + (n+2) + 1 = n + 20
+  const str40 = `"${"x".repeat(40)}"`; // interior = 60
+  const str41 = `"${"x".repeat(41)}"`; // interior = 61
+  // anyhow!("...") interior length: 7 + 1 + (n+2) + 1 = n + 11
+  const anyhow49 = `"${"x".repeat(49)}"`; // interior = 60
+  const anyhow50 = `"${"x".repeat(50)}"`; // interior = 61
+
+  function WrappedDenyStruct() {
+    return (
+      <StructExpression type="DenyVerdict" spread="DenyVerdict::default()">
+        <FieldInit name="reason">Some(reason.into())</FieldInit>
+      </StructExpression>
+    );
+  }
+
+  expect(
+    <Output>
+      <SourceFile path="lib.rs" printWidth={100}>
+        <FunctionDeclaration name="nested_calls">
+          <List>
+            <FunctionCallExpression
+              target="very_long_function_name_that_pushes_this_call_past_one_hundred_columns"
+              args={[`"${"x".repeat(40)}"`]}
+            />
+            <FunctionCallExpression
+              target="very_long_function_name_that_pushes_this_call_past_one_hundred_columns"
+              args={[<WrappedDenyStruct />]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[
+                <FunctionCallExpression
+                  target="S::Error::custom"
+                  args={[str40]}
+                />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[
+                <FunctionCallExpression
+                  target="S::Error::custom"
+                  args={[str41]}
+                />,
+              ]}
+            />
+            <>
+              return{" "}
+              <FunctionCallExpression
+                target="Err"
+                args={[
+                  <FunctionCallExpression
+                    target="S::Error::custom"
+                    args={['"property name does not match required pattern"']}
+                  />,
+                ]}
+              />
+              ;
+            </>
+            <FunctionCallExpression
+              target="NonTransformVerdict::Deny"
+              args={[
+                <FunctionCallExpression
+                  target="Box::new"
+                  args={[<WrappedDenyStruct />]}
+                />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="a"
+              args={[
+                <FunctionCallExpression
+                  target="b"
+                  args={[
+                    <FunctionCallExpression
+                      target="c"
+                      args={[`"${"x".repeat(57)}"`]}
+                    />,
+                  ]}
+                />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[
+                <FunctionCallExpression
+                  target="VeryLongNamespace::inner_call"
+                  args={[
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "bbbbbbbbbbbbbbbbbbbbbbbb",
+                  ]}
+                />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="outer"
+              args={[
+                <FunctionCallExpression
+                  target="inner"
+                  args={[
+                    <ClosureExpression parameters={["x"]}>
+                      <List>
+                        <LetStatement name="y">x + 1</LetStatement>y
+                      </List>
+                    </ClosureExpression>,
+                  ]}
+                />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="Some"
+              args={[
+                <FunctionCallExpression
+                  target="Wrapper::new"
+                  args={[
+                    <StructExpression type="MyStruct">
+                      <List comma hardline enderPunctuation>
+                        <FieldInit name="very_long_field_one">1</FieldInit>
+                        <FieldInit name="very_long_field_two">2</FieldInit>
+                      </List>
+                    </StructExpression>,
+                  ]}
+                />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[<MacroCall name="anyhow" args={[anyhow49]} />]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[<MacroCall name="anyhow" args={[anyhow50]} />]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[
+                <MacroCall name="anyhow" args={[anyhow50]} trailingComma />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[
+                <MacroCall name="anyhow" args={[<WrappedDenyStruct />]} />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="Some"
+              args={[
+                <MacroCall
+                  name="format"
+                  args={[
+                    '"this is a moderately long string {}"',
+                    "very_long_val_name",
+                  ]}
+                />,
+              ]}
+            />
+            <FunctionCallExpression
+              target="Err"
+              args={[
+                <FunctionCallExpression
+                  target="S::Error::custom"
+                  args={[
+                    <MacroCall
+                      name="format"
+                      args={[
+                        '"invalid value for field {}: {}"',
+                        "very_long_field_name",
+                        "actual_value",
+                      ]}
+                    />,
+                  ]}
+                />,
+              ]}
+            />
+            <ArrayExpression items={[<WrappedDenyStruct />]} />
+          </List>
+        </FunctionDeclaration>
+      </SourceFile>
+    </Output>,
+  ).toRenderTo(d`
+    fn nested_calls() {
+        very_long_function_name_that_pushes_this_call_past_one_hundred_columns(
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        )
+        very_long_function_name_that_pushes_this_call_past_one_hundred_columns(DenyVerdict {
+            reason: Some(reason.into()),
+            ..DenyVerdict::default()
+        })
+        Err(S::Error::custom("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"))
+        Err(S::Error::custom(
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ))
+        return Err(S::Error::custom(
+            "property name does not match required pattern",
+        ));
+        NonTransformVerdict::Deny(Box::new(DenyVerdict {
+            reason: Some(reason.into()),
+            ..DenyVerdict::default()
+        }))
+        a(b(c(
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        )))
+        Err(VeryLongNamespace::inner_call(
+            aaaaaaaaaaaaaaaaaaaaaaaaaaa,
+            bbbbbbbbbbbbbbbbbbbbbbbb,
+        ))
+        outer(inner(|x| {
+            let y = x + 1;
+            y
+        }))
+        Some(Wrapper::new(MyStruct {
+            very_long_field_one: 1,
+            very_long_field_two: 2,
+        }))
+        Err(anyhow!("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"))
+        Err(anyhow!(
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ))
+        Err(anyhow!(
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ))
+        Err(anyhow!(DenyVerdict {
+            reason: Some(reason.into()),
+            ..DenyVerdict::default()
+        }))
+        Some(format!(
+            "this is a moderately long string {}",
+            very_long_val_name
+        ))
+        Err(S::Error::custom(format!(
+            "invalid value for field {}: {}",
+            very_long_field_name,
+            actual_value
+        )))
+        [DenyVerdict {
+            reason: Some(reason.into()),
+            ..DenyVerdict::default()
+        }]
+    }
+  `);
+
+  // Verify ConditionalIndentIfBreak toggles reactively without remounting children.
+  const useStruct = ref(false);
+  let mountCount = 0;
+  function ToggleableArg() {
+    mountCount++;
+    return (
+      <>
+        <Show when={useStruct.value}>
+          <StructExpression type="MyStruct">
+            <FieldInit name="a">1</FieldInit>
+          </StructExpression>
+        </Show>
+        <Show when={!useStruct.value}>{str41}</Show>
+      </>
+    );
+  }
+
+  const tree = renderTree(
+    <Output>
+      <SourceFile path="lib.rs" printWidth={100}>
+        <FunctionCallExpression
+          target="Err"
+          args={[
+            <FunctionCallExpression
+              target="S::Error::custom"
+              args={[<ToggleableArg />]}
+            />,
+          ]}
+        />
+      </SourceFile>
+    </Output>,
+  );
+
+  expect(mountCount).toBe(1);
+  expect(printTree(tree, { tabWidth: 4, printWidth: 100 })).toBe(d`
+    Err(S::Error::custom(
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ))
+  `);
+
+  useStruct.value = true;
+  expect(mountCount).toBe(1);
+  expect(printTree(tree, { tabWidth: 4, printWidth: 100 })).toBe(d`
+    Err(S::Error::custom(MyStruct {
+        a: 1
+    }))
+  `);
+
+  useStruct.value = false;
+  expect(mountCount).toBe(1);
+  expect(printTree(tree, { tabWidth: 4, printWidth: 100 })).toBe(d`
+    Err(S::Error::custom(
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ))
+  `);
 });

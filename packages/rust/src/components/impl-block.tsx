@@ -1,6 +1,6 @@
 import {
-  Block,
   computed,
+  createContentSlot,
   createSymbol,
   createSymbolSlot,
   For,
@@ -33,6 +33,7 @@ import { NamedTypeSymbol } from "../symbols/named-type-symbol.js";
 import { memberResolver, ref as rustRef } from "../symbols/reference.jsx";
 import { RustOutputSymbol } from "../symbols/rust-output-symbol.js";
 import { AttributeList, type AttributeInput } from "./attribute.jsx";
+import { DeclarationBlock } from "./declaration-block.jsx";
 import { DocCommentHeader } from "./doc-comment.jsx";
 import { MemberScope } from "./member-scope.jsx";
 import { InferredGenericRefkeyContext } from "./reference.jsx";
@@ -46,8 +47,8 @@ import {
 } from "./type-parameters.jsx";
 import {
   DeclarationWhereClause,
-  hasWhereClauseContent,
   toWherePredicates,
+  WrappableWherePredicate,
   type WhereClauseInput,
 } from "./where-clause.jsx";
 
@@ -384,11 +385,19 @@ function ImplBlockContent(props: ImplBlockContentProps): Children {
   );
   onCleanup(() => fallbackSymbol.delete());
 
-  const hasWhere = computed(() =>
-    hasWhereClauseContent(effectiveWhereClause.value),
+  const BodySlot = createContentSlot();
+  const headerGroupId = Symbol("impl-header");
+  const wherePredicates = computed(() =>
+    toWherePredicates(effectiveWhereClause.value),
+  );
+  const useSingleLineWhere = computed(
+    () => BodySlot.isEmpty && wherePredicates.value.length === 1,
+  );
+  const hasMultiLineWhere = computed(
+    () => wherePredicates.value.length > 0 && !useSingleLineWhere.value,
   );
 
-  const body = memo(() => {
+  const scopedChildren = memo(() => {
     const bareType = isBareTypeRef.value;
     const bareTrait = isBareTraitRef.value;
     const resolved = resolvedTarget.value;
@@ -402,7 +411,7 @@ function ImplBlockContent(props: ImplBlockContentProps): Children {
     // Waiting on `resolved` (any RustOutputSymbol, not only NamedTypeSymbol)
     // ensures blanket impls like `impl<T> MyTrait for T` mount their body.
     if ((bareType && !resolved) || (bareTrait && !traitResolved)) {
-      return <Block />;
+      return undefined;
     }
 
     return untrack(() => {
@@ -425,9 +434,7 @@ function ImplBlockContent(props: ImplBlockContentProps): Children {
           });
           return (
             <MemberScope value={memberScope}>
-              <Scope value={traitImplScope}>
-                <Block>{props.children}</Block>
-              </Scope>
+              <Scope value={traitImplScope}>{props.children}</Scope>
             </MemberScope>
           );
         }
@@ -442,11 +449,7 @@ function ImplBlockContent(props: ImplBlockContentProps): Children {
         onCleanup(() => {
           traitImplScope.parent = undefined;
         });
-        return (
-          <Scope value={traitImplScope}>
-            <Block>{props.children}</Block>
-          </Scope>
-        );
+        return <Scope value={traitImplScope}>{props.children}</Scope>;
       }
 
       const owner = ownerTarget ?? fallbackSymbol;
@@ -454,11 +457,7 @@ function ImplBlockContent(props: ImplBlockContentProps): Children {
       onCleanup(() => {
         implScope.parent = undefined;
       });
-      return (
-        <MemberScope value={implScope}>
-          <Block>{props.children}</Block>
-        </MemberScope>
-      );
+      return <MemberScope value={implScope}>{props.children}</MemberScope>;
     });
   });
 
@@ -466,55 +465,68 @@ function ImplBlockContent(props: ImplBlockContentProps): Children {
     <InferredGenericRefkeyContext.Provider value={substitutionMap}>
       <DocCommentHeader>{props.doc}</DocCommentHeader>
       <AttributeList attributes={props.attributes} endline />
-      {props.unsafe && "unsafe "}impl
-      <Show when={hasExplicitTypeParams.value}>
-        <TypeParameters
-          parameters={props.typeParameters}
-          declaredRef={declaredImplGenerics}
-        />
-      </Show>
-      <Show when={!hasExplicitTypeParams.value}>
-        <TypeParameters
-          parameters={inferredTypeParams.value}
-          declaredRef={declaredInferredGenerics}
-        />
-      </Show>{" "}
-      <Show when={isTraitImpl.value}>
+      <group id={headerGroupId}>
+        {props.unsafe && "unsafe "}impl
+        <Show when={hasExplicitTypeParams.value}>
+          <TypeParameters
+            parameters={props.typeParameters}
+            declaredRef={declaredImplGenerics}
+          />
+        </Show>
+        <Show when={!hasExplicitTypeParams.value}>
+          <TypeParameters
+            parameters={inferredTypeParams.value}
+            declaredRef={declaredInferredGenerics}
+          />
+        </Show>{" "}
+        <Show when={isTraitImpl.value}>
+          {memo(() => {
+            const bare = resolvedBareTraitRef();
+            return bare ? bare()[0] : <TraitSlot>{props.trait}</TraitSlot>;
+          })}{" "}
+          for{" "}
+        </Show>
         {memo(() => {
-          const bare = resolvedBareTraitRef();
-          return bare ? bare()[0] : <TraitSlot>{props.trait}</TraitSlot>;
-        })}{" "}
-        for{" "}
-      </Show>
-      {memo(() => {
-        const bare = resolvedBareTypeRef();
-        return bare ? bare()[0] : <TypeSlot>{props.type}</TypeSlot>;
-      })}
-      <Show when={effectiveTypeArgs.value.length > 0}>
-        <group>
-          {"<"}
-          <Indent softline trailingBreak>
-            <For
-              each={effectiveTypeArgs.value}
-              comma
-              line
-              ender={<ifBreak>,</ifBreak>}
-            >
-              {(arg) => arg}
-            </For>
+          const bare = resolvedBareTypeRef();
+          return bare ? bare()[0] : <TypeSlot>{props.type}</TypeSlot>;
+        })}
+        <Show when={effectiveTypeArgs.value.length > 0}>
+          <group>
+            {"<"}
+            <Indent softline trailingBreak>
+              <For
+                each={effectiveTypeArgs.value}
+                comma
+                line
+                ender={<ifBreak>,</ifBreak>}
+              >
+                {(arg) => arg}
+              </For>
+            </Indent>
+            {">"}
+          </group>
+        </Show>
+        <Show when={useSingleLineWhere.value}>
+          {" where"}
+          <Indent line>
+            <WrappableWherePredicate predicate={wherePredicates.value[0]} />
           </Indent>
-          {">"}
-        </group>
+        </Show>
+      </group>
+      <Show when={hasMultiLineWhere.value}>
+        <DeclarationWhereClause
+          whereClause={effectiveWhereClause.value}
+          trailingComma
+        />
       </Show>
-      <DeclarationWhereClause
-        whereClause={effectiveWhereClause.value}
-        trailingComma
-      />
-      <Show when={hasWhere.value}>
-        <hbr />
-      </Show>
-      <Show when={!hasWhere.value}> </Show>
-      {body}
+      <DeclarationBlock
+        slot={BodySlot}
+        headerGroupId={useSingleLineWhere.value ? headerGroupId : undefined}
+        newline={hasMultiLineWhere.value}
+        newlineEmptyBraces={hasMultiLineWhere.value}
+      >
+        {scopedChildren}
+      </DeclarationBlock>
     </InferredGenericRefkeyContext.Provider>
   );
 }

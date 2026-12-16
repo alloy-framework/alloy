@@ -17,6 +17,431 @@ describe("group", () => {
       `,
     );
   });
+
+  it("breaks when flat content exceeds maxWidth even if printWidth allows it", () => {
+    expect(
+      <>
+        call(
+        <group maxWidth={10}>
+          <indent>
+            <sbr />
+            12345,
+            <br />
+            678
+          </indent>
+          <sbr />
+        </group>
+        )
+      </>,
+    ).toRenderTo(`call(12345, 678)`, { printWidth: 80 });
+
+    expect(
+      <>
+        call(
+        <group maxWidth={10}>
+          <indent>
+            <sbr />
+            12345,
+            <br />
+            6789
+          </indent>
+          <sbr />
+        </group>
+        )
+      </>,
+    ).toRenderTo(
+      `
+        call(
+          12345,
+          6789
+        )
+      `,
+      { printWidth: 80 },
+    );
+  });
+
+  it("still breaks on printWidth when flat content fits within maxWidth", () => {
+    expect(
+      <>
+        long_prefix(
+        <group maxWidth={20}>
+          <indent>
+            <sbr />
+            alpha,
+            <br />
+            beta
+          </indent>
+          <sbr />
+        </group>
+        )
+      </>,
+    ).toRenderTo(
+      `
+        long_prefix(
+          alpha,
+          beta
+        )
+      `,
+      { printWidth: 20 },
+    );
+  });
+
+  it("handles maxWidth={0} and ignores negative, NaN, and infinite values", () => {
+    const emptyId = Symbol("empty");
+    expect(
+      <>
+        <group id={emptyId} maxWidth={0}>
+          {undefined}
+        </group>
+        <ifBreak groupId={emptyId} flatContents="flat">
+          broken
+        </ifBreak>
+      </>,
+    ).toRenderTo(`flat`, { printWidth: 80 });
+
+    expect(
+      <group maxWidth={0}>
+        a<sbr />b
+      </group>,
+    ).toRenderTo(
+      `
+        a
+        b
+      `,
+      { printWidth: 80 },
+    );
+
+    for (const invalid of [-1, Number.NaN, Infinity, -Infinity]) {
+      expect(
+        <group maxWidth={invalid}>
+          alpha,
+          <br />
+          beta
+        </group>,
+      ).toRenderTo(`alpha, beta`, { printWidth: 80 });
+    }
+  });
+
+  it("enforces maxWidth when nested inside an already-flat parent group", () => {
+    const innerId = Symbol("inner");
+    expect(
+      <group>
+        pat{" => "}
+        <ifBreak>{"{"}</ifBreak>
+        foo(
+        <group id={innerId} maxWidth={10}>
+          <indent>
+            <sbr />
+            12345,
+            <br />
+            67890
+          </indent>
+          <sbr />
+        </group>
+        )<ifBreak flatContents=",">{"}"}</ifBreak>
+        <ifBreak groupId={innerId} flatContents="">
+          {" /* broken */"}
+        </ifBreak>
+      </group>,
+    ).toRenderTo(
+      `
+        pat => foo(
+          12345,
+          67890
+        ), /* broken */
+      `,
+      { printWidth: 80 },
+    );
+  });
+
+  it("keeps outer group flat in lookahead when nested maxWidth group breaks onto a new line", () => {
+    expect(
+      <group>
+        long_pattern{" => "}
+        <ifBreak>{"{"}</ifBreak>
+        foo(
+        <group maxWidth={10}>
+          <indent>
+            <sbr />
+            123456,
+            <br />
+            78901234567890
+          </indent>
+          <sbr />
+        </group>
+        )<ifBreak flatContents=",">{"}"}</ifBreak>
+      </group>,
+    ).toRenderTo(
+      `
+        long_pattern => foo(
+          123456,
+          78901234567890
+        ),
+      `,
+      { printWidth: 30 },
+    );
+  });
+
+  it("breaks an outer maxWidth group when a nested maxWidth group overflows", () => {
+    expect(
+      <>
+        call(
+        <group maxWidth={30}>
+          <indent>
+            <sbr />
+            arg1,
+            <br />[
+            <group maxWidth={15}>
+              <indent>
+                <sbr />
+                12345678,
+                <br />
+                12345678
+              </indent>
+              <sbr />
+            </group>
+            ]
+          </indent>
+          <sbr />
+        </group>
+        )
+      </>,
+    ).toRenderTo(
+      `
+        call(
+          arg1,
+          [
+            12345678,
+            12345678
+          ]
+        )
+      `,
+      { printWidth: 80 },
+    );
+  });
+
+  it("observes nested maxWidth group breaks in outer lookahead for ifBreak groupId", () => {
+    const innerId = Symbol("inner");
+    expect(
+      <group>
+        <group id={innerId} maxWidth={5}>
+          123456
+        </group>
+        <ifBreak groupId={innerId} flatContents="ok">
+          _long_broken_suffix
+        </ifBreak>
+        <br />
+        tail
+      </group>,
+    ).toRenderTo(
+      `
+        123456_long_broken_suffix
+        tail
+      `,
+      { printWidth: 20 },
+    );
+
+    const extId = Symbol("ext");
+    const capId = Symbol("cap");
+    expect(
+      <>
+        <group id={extId}>
+          123456
+          <br />
+          789012
+        </group>{" "}
+        <group id={capId} maxWidth={8}>
+          <ifBreak groupId={extId} flatContents="ok">
+            long_broken
+          </ifBreak>
+          <br />
+          tail
+        </group>
+      </>,
+    ).toRenderTo(
+      `
+        123456
+        789012 long_broken
+        tail
+      `,
+      { printWidth: 15 },
+    );
+  });
+
+  it("respects maxWidth inside fill", () => {
+    expect(
+      <fill>
+        alpha
+        <br />
+        <group maxWidth={5}>
+          123,
+          <br />
+          456
+        </group>
+        <br />
+        omega
+      </fill>,
+    ).toRenderTo(
+      `
+        alpha
+        123,
+        456
+        omega
+      `,
+      { printWidth: 80 },
+    );
+
+    expect(
+      <fill>
+        alpha
+        <br />
+        <group maxWidth={10}>
+          123,
+          <br />
+          456
+        </group>
+        <br />
+        omega
+      </fill>,
+    ).toRenderTo(`alpha 123, 456 omega`, { printWidth: 80 });
+  });
+
+  it("does not leak remeasurement when overflowing maxWidth group emits zero newlines", () => {
+    const innerId = Symbol("inner");
+    expect(
+      <group>
+        <group id={innerId} maxWidth={3}>
+          1234
+        </group>{" "}
+        <group>
+          alpha
+          <br />
+          beta
+        </group>
+        <ifBreak groupId={innerId} flatContents="">
+          !
+        </ifBreak>
+      </group>,
+    ).toRenderTo(`1234 alpha beta!`, { printWidth: 20 });
+  });
+
+  it("remeasures following siblings when overflowing maxWidth group breaks after a nested group", () => {
+    expect(
+      <group>
+        <group maxWidth={5}>
+          <group>
+            ab
+            <br />
+            cd
+          </group>
+          <br />
+          123456789012345
+        </group>{" "}
+        <group>
+          123456
+          <br />
+          789012
+        </group>
+      </group>,
+    ).toRenderTo(
+      `
+        ab cd
+        123456789012345 123456
+        789012
+      `,
+      { printWidth: 20 },
+    );
+
+    expect(
+      <group>
+        <group maxWidth={5}>
+          123456
+          <br />
+          7890
+        </group>{" "}
+        <group>
+          aaaaaaaaaa
+          <br />
+          bbbbbbbbbbbbbbbb
+        </group>{" "}
+        <group>
+          123456
+          <br />
+          789012
+        </group>
+      </group>,
+    ).toRenderTo(
+      `
+        123456
+        7890 aaaaaaaaaa
+        bbbbbbbbbbbbbbbb 123456
+        789012
+      `,
+      { printWidth: 20 },
+    );
+
+    // An intervening sibling group with zero newlines that breaks while
+    // remeasuring must still keep remeasuring active for following siblings.
+    expect(
+      <group>
+        <group maxWidth={3}>
+          1234
+          <br />
+          56789012345
+        </group>{" "}
+        <group>ab</group>{" "}
+        <group>
+          12345
+          <br />
+          67890
+        </group>
+      </group>,
+    ).toRenderTo(
+      `
+        1234
+        56789012345 ab 12345
+        67890
+      `,
+      { printWidth: 20 },
+    );
+  });
+
+  it("handles deeply nested maxWidth groups without exponential slowdown", () => {
+    let content = (
+      <>
+        a<br />b
+      </>
+    );
+    for (let i = 0; i < 35; i++) {
+      content = <group maxWidth={100}>{content}</group>;
+    }
+    expect(content).toRenderTo(`a b`, { printWidth: 100 });
+  });
+
+  it("records resolved mode accurately for empty named groups", () => {
+    const flatId = Symbol("flatEmpty");
+    const breakId = Symbol("breakEmpty");
+
+    expect(
+      <>
+        <group id={flatId}>{undefined}</group>
+        <ifBreak groupId={flatId} flatContents="flat">
+          broken
+        </ifBreak>
+      </>,
+    ).toRenderTo(`flat`);
+
+    expect(
+      <>
+        <group id={breakId} shouldBreak>
+          {undefined}
+        </group>
+        <ifBreak groupId={breakId} flatContents="flat">
+          broken
+        </ifBreak>
+      </>,
+    ).toRenderTo(`broken`);
+  });
 });
 describe("indent", () => {
   it("indents its children", () => {

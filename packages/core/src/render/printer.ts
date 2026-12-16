@@ -64,6 +64,13 @@ type SynthFrame = {
     // Synthesize an `indent` wrapping the given AlloyNode contents
     // (used by `indent-if-break` negate path).
     | { kind: "indent"; node: ElementNode }
+    // Synthesize the children of a `<group>` without re-entering the
+    // `<group>` itself (used for flat and `maxWidth` probing in `fits`).
+    | { kind: "groupContents"; node: ElementNode }
+    // Post-children marker for a broken group inside a flat ancestor:
+    // arms `shouldRemeasure` when remeasuring was already active or when
+    // printing the group emitted at least one newline.
+    | { kind: "remeasureAfterGroup"; newlineCount: number; force: boolean }
   );
 
 type Frame = AlloyNode | string | SynthFrame;
@@ -91,9 +98,56 @@ function isGroupBroken(el: ElementNode): boolean {
   return data?.shouldBreak === true;
 }
 
+function getGroupMaxWidth(el: ElementNode): number | undefined {
+  const mw = (el.data as { maxWidth?: unknown } | undefined)?.maxWidth;
+  return typeof mw === "number" && Number.isFinite(mw) && mw >= 0
+    ? mw
+    : undefined;
+}
+
 // #endregion
 
 // #region fits
+
+interface CapProbeState {
+  usedExternalGroupMode: boolean;
+}
+
+function groupFitsMaxWidth(
+  el: ElementNode,
+  maxWidth: number,
+  groupModeMap: Record<symbol, Mode>,
+  maxWidthCache: Map<ElementNode, boolean>,
+  parentProbeState?: CapProbeState,
+): boolean {
+  const cached = maxWidthCache.get(el);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const childProbeState: CapProbeState = { usedExternalGroupMode: false };
+  const result = fits(
+    {
+      ind: rootIndent(),
+      mode: MODE_FLAT,
+      frame: { [SYNTH]: true, kind: "groupContents", node: el },
+    },
+    [],
+    maxWidth,
+    false,
+    groupModeMap,
+    true,
+    maxWidthCache,
+    childProbeState,
+  );
+  if (childProbeState.usedExternalGroupMode) {
+    if (parentProbeState !== undefined) {
+      parentProbeState.usedExternalGroupMode = true;
+    }
+  } else {
+    maxWidthCache.set(el, result);
+  }
+  return result;
+}
 
 function fits(
   next: Cmd,
@@ -102,12 +156,15 @@ function fits(
   hasLineSuffix: boolean,
   groupModeMap: Record<symbol, Mode>,
   mustBeFlat: boolean,
+  maxWidthCache: Map<ElementNode, boolean>,
+  probeState?: CapProbeState,
 ): boolean {
   if (width === Number.POSITIVE_INFINITY) return true;
   let restIdx = restCommands.length;
   const cmds: Cmd[] = [next];
   const out: (string | symbol)[] = [];
   const dummyInd = next.ind;
+  let localGroupModeMap: Record<symbol, Mode> | undefined;
   while (width >= 0) {
     if (cmds.length === 0) {
       if (restIdx === 0) return true;
@@ -147,9 +204,10 @@ function fits(
           }
           break;
         }
-        case "indent": {
-          // Synthesized indent wrapper — same effect on width as
-          // descending into the wrapped node's children.
+        case "indent":
+        case "groupContents": {
+          // Descend into the wrapped node's children without re-entering
+          // the wrapper element itself.
           for (
             let c = frame.node.lastChild;
             c !== null;
@@ -160,6 +218,8 @@ function fits(
           }
           break;
         }
+        case "remeasureAfterGroup":
+          break;
       }
       continue;
     }
@@ -231,7 +291,51 @@ function fits(
       case "group": {
         const broken = isGroupBroken(el);
         if (mustBeFlat && broken) return false;
-        const groupMode: Mode = broken ? MODE_BREAK : mode;
+        let groupMode: Mode = broken ? MODE_BREAK : mode;
+        let knownMode: Mode | undefined = broken
+          ? MODE_BREAK
+          : mode === MODE_FLAT
+            ? MODE_FLAT
+            : undefined;
+        const groupId = (el.data as { id?: symbol } | undefined)?.id;
+        if (groupMode === MODE_FLAT) {
+          const maxWidth = getGroupMaxWidth(el);
+          if (
+            maxWidth !== undefined &&
+            !groupFitsMaxWidth(
+              el,
+              maxWidth,
+              localGroupModeMap ?? groupModeMap,
+              maxWidthCache,
+              probeState,
+            )
+          ) {
+            if (mustBeFlat) return false;
+            groupMode = MODE_BREAK;
+            knownMode = MODE_BREAK;
+          }
+        } else if (knownMode === undefined && groupId !== undefined) {
+          const maxWidth = getGroupMaxWidth(el);
+          if (
+            maxWidth !== undefined &&
+            !groupFitsMaxWidth(
+              el,
+              maxWidth,
+              localGroupModeMap ?? groupModeMap,
+              maxWidthCache,
+              probeState,
+            )
+          ) {
+            knownMode = MODE_BREAK;
+          }
+        }
+        if (groupId !== undefined && knownMode !== undefined) {
+          localGroupModeMap ??= Object.create(groupModeMap) as Record<
+            symbol,
+            Mode
+          >;
+          localGroupModeMap[groupId] = knownMode;
+        }
         // alloy doesn't use expandedStates — descend into children.
         for (let c = el.lastChild; c !== null; c = c.previousSibling) {
           if (c.nodeType === COMMENT_NODE) continue;
@@ -243,9 +347,23 @@ function fits(
         const data = el.data as
           | { flatNode?: ElementNode; flatText?: string; groupId?: symbol }
           | undefined;
-        const groupMode: Mode = data?.groupId
-          ? groupModeMap[data.groupId] || MODE_FLAT
-          : mode;
+        let groupMode: Mode;
+        if (data?.groupId !== undefined) {
+          const gid = data.groupId;
+          if (
+            localGroupModeMap !== undefined &&
+            Object.prototype.hasOwnProperty.call(localGroupModeMap, gid)
+          ) {
+            groupMode = localGroupModeMap[gid];
+          } else {
+            if (probeState !== undefined) {
+              probeState.usedExternalGroupMode = true;
+            }
+            groupMode = groupModeMap[gid] ?? MODE_FLAT;
+          }
+        } else {
+          groupMode = mode;
+        }
         if (groupMode === MODE_BREAK) {
           for (let c = el.lastChild; c !== null; c = c.previousSibling) {
             if (c.nodeType === COMMENT_NODE) continue;
@@ -362,9 +480,11 @@ export function printNodeToString(
   // no longer need the per-print `propagateBreaks` walk over the tree.
 
   const groupModeMap: Record<symbol, Mode> = {};
+  const maxWidthCache = new Map<ElementNode, boolean>();
   const width = options.printWidth;
   const newLine = "\n";
   let pos = 0;
+  let newlineCount = 0;
   const cmds: Cmd[] = [{ ind: rootIndent(), mode: MODE_BREAK, frame: root }];
   const out: (string | symbol)[] = [];
   let shouldRemeasure = false;
@@ -408,6 +528,14 @@ export function printNodeToString(
               items: collectChildren(frame.node),
             },
           });
+          break;
+        case "groupContents":
+          pushChildrenReversed(frame.node, ind, mode);
+          break;
+        case "remeasureAfterGroup":
+          if (frame.force || newlineCount > frame.newlineCount) {
+            shouldRemeasure = true;
+          }
           break;
       }
       // After-pop line-suffix flush check.
@@ -576,16 +704,26 @@ export function printNodeToString(
   }
 
   function handleGroup(el: ElementNode, ind: Indent, mode: Mode): void {
-    const data = el.data as { shouldBreak?: boolean; id?: symbol } | undefined;
+    const data = el.data as { id?: symbol } | undefined;
     const broken = isGroupBroken(el);
     const groupId = data?.id;
+    const wasRemeasuring = shouldRemeasure;
+    let resolvedMode: Mode;
 
     switch (mode) {
       case MODE_FLAT: {
         if (!shouldRemeasure) {
-          // Stay flat (or step into break if shouldBreak).
-          const m: Mode = broken ? MODE_BREAK : MODE_FLAT;
-          pushChildrenReversedAtMode(el, ind, m);
+          // Stay flat (or step into break if shouldBreak or maxWidth exceeded).
+          resolvedMode = broken ? MODE_BREAK : MODE_FLAT;
+          if (resolvedMode === MODE_FLAT) {
+            const maxWidth = getGroupMaxWidth(el);
+            if (
+              maxWidth !== undefined &&
+              !groupFitsMaxWidth(el, maxWidth, groupModeMap, maxWidthCache)
+            ) {
+              resolvedMode = MODE_BREAK;
+            }
+          }
           break;
         }
       }
@@ -593,29 +731,58 @@ export function printNodeToString(
       // eslint-disable-next-line no-fallthrough
       case MODE_BREAK: {
         shouldRemeasure = false;
-        // Build a "candidate" cmd that pushes the group's children flat.
-        // We measure via fits using a synthetic single frame: the
-        // element itself with mode=FLAT. But fits descends into children
-        // since group dispatches to them. To match prettier semantics
-        // exactly (fits treats group as: if mustBeFlat&&broken→false,
-        // else descend into contents at groupMode), passing the group
-        // itself works.
-        const next: Cmd = { ind, mode: MODE_FLAT, frame: el };
-        const rem = width - pos;
-        const hasLS = lineSuffix.length > 0;
-        if (!broken && fits(next, cmds, rem, hasLS, groupModeMap, false)) {
-          // Push children flat.
-          pushChildrenReversedAtMode(el, ind, MODE_FLAT);
+        if (broken) {
+          resolvedMode = MODE_BREAK;
         } else {
-          // Push children broken.
-          pushChildrenReversedAtMode(el, ind, MODE_BREAK);
+          const maxWidth = getGroupMaxWidth(el);
+          const fitsMaxWidth =
+            maxWidth === undefined ||
+            groupFitsMaxWidth(el, maxWidth, groupModeMap, maxWidthCache);
+          if (fitsMaxWidth) {
+            const next: Cmd = {
+              ind,
+              mode: MODE_FLAT,
+              frame: { [SYNTH]: true, kind: "groupContents", node: el },
+            };
+            const rem = width - pos;
+            const hasLS = lineSuffix.length > 0;
+            resolvedMode = fits(
+              next,
+              cmds,
+              rem,
+              hasLS,
+              groupModeMap,
+              false,
+              maxWidthCache,
+            )
+              ? MODE_FLAT
+              : MODE_BREAK;
+          } else {
+            resolvedMode = MODE_BREAK;
+          }
         }
         break;
       }
     }
+    if (
+      mode === MODE_FLAT &&
+      resolvedMode === MODE_BREAK &&
+      (wasRemeasuring || el.lastChild !== null)
+    ) {
+      cmds.push({
+        ind,
+        mode: MODE_FLAT,
+        frame: {
+          [SYNTH]: true,
+          kind: "remeasureAfterGroup",
+          newlineCount,
+          force: wasRemeasuring,
+        },
+      });
+    }
+    pushChildrenReversedAtMode(el, ind, resolvedMode);
     if (groupId) {
-      groupModeMap[groupId] =
-        cmds.length > 0 ? cmds[cmds.length - 1].mode : mode;
+      groupModeMap[groupId] = resolvedMode;
     }
   }
 
@@ -702,6 +869,7 @@ export function printNodeToString(
       lineSuffix.length > 0,
       groupModeMap,
       true,
+      maxWidthCache,
     );
     if (length === 1) {
       if (contentFits) cmds.push(contentFlatCmd);
@@ -741,6 +909,7 @@ export function printNodeToString(
       lineSuffix.length > 0,
       groupModeMap,
       true,
+      maxWidthCache,
     );
     if (firstAndSecondContentFits) {
       cmds.push(remainingCmd, whitespaceFlatCmd, contentFlatCmd);
@@ -799,10 +968,12 @@ export function printNodeToString(
             out.push(newLine);
             pos = 0;
           }
+          newlineCount++;
         } else {
           pos -= trimOut(out);
           out.push(newLine + ind.value);
           pos = ind.length;
+          newlineCount++;
         }
         break;
     }

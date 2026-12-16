@@ -1,5 +1,6 @@
 export { MemberName, Name } from "@alloy-js/core";
 export * from "./access-expression.jsx";
+export * from "./array-expression.jsx";
 export * from "./associated-type.jsx";
 export {
   Attribute,
@@ -77,5 +78,7 @@ export {
   WhereClause,
   type WhereClauseInput,
   type WhereClauseProps,
+  type WherePredicateDescriptor,
+  type WherePredicateInput,
 } from "./where-clause.jsx";
 export * from "./while-expression.jsx";

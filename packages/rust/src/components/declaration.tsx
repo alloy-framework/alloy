@@ -1,5 +1,6 @@
 import {
   Declaration as CoreDeclaration,
+  createContentSlot,
   createSymbol,
   For,
   onCleanup,
@@ -225,12 +226,14 @@ export function Declaration(props: DeclarationProps): Children {
     onCleanup(() => sym.delete());
   }
 
+  const DocSlot = createContentSlot();
+
   return (
     <CoreDeclaration symbol={sym}>
-      <Show when={props.doc !== undefined}>
-        {props.doc}
+      <DocSlot>{props.doc}</DocSlot>
+      <DocSlot.WhenHasContent>
         <hbr />
-      </Show>
+      </DocSlot.WhenHasContent>
       <Show when={Boolean(props.attributes && props.attributes.length > 0)}>
         <For each={props.attributes!} hardline>
           {(attr) => attr}

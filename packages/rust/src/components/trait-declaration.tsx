@@ -1,5 +1,4 @@
 import {
-  Block,
   computed,
   effect,
   For,
@@ -16,6 +15,7 @@ import {
 import { createGenericScope, createTraitScope } from "../scopes/factories.js";
 import { createTraitSymbol } from "../symbols/factories.js";
 import { normalizeAttributes, type AttributeInput } from "./attribute.jsx";
+import { DeclarationBlock } from "./declaration-block.jsx";
 import { Declaration } from "./declaration.jsx";
 import { toDocCommentNode } from "./doc-comment.jsx";
 import { MemberScope } from "./member-scope.jsx";
@@ -122,6 +122,7 @@ export function TraitDeclaration(props: TraitDeclarationProps): Children {
     Boolean(props.supertraits && props.supertraits.length > 0),
   );
   const hasWhere = computed(() => hasWhereClauseContent(props.whereClause));
+  const headerGroupId = Symbol("trait-header");
 
   return (
     <Scope value={genericScope}>
@@ -130,36 +131,40 @@ export function TraitDeclaration(props: TraitDeclarationProps): Children {
         doc={docNode.value}
         attributes={attrs.value}
       >
-        {traitSymbol.isUnsafe && "unsafe "}trait <Name />
-        <TypeParameters
-          parameters={props.typeParameters}
-          ownerSymbol={traitSymbol}
-        />
-        <Show when={hasSupertraits.value}>
-          <group>
+        <group id={headerGroupId}>
+          {traitSymbol.isUnsafe && "unsafe "}trait <Name />
+          <TypeParameters
+            parameters={props.typeParameters}
+            ownerSymbol={traitSymbol}
+          />
+          <Show when={hasSupertraits.value}>
             :
             <Indent line>
-              <For
-                each={props.supertraits!}
-                joiner={
-                  <>
-                    <br />
-                    {"+ "}
-                  </>
-                }
-              >
-                {(supertrait) => supertrait}
-              </For>
+              <group>
+                <For
+                  each={props.supertraits!}
+                  joiner={
+                    <>
+                      <br />
+                      {"+ "}
+                    </>
+                  }
+                >
+                  {(supertrait) => supertrait}
+                </For>
+              </group>
             </Indent>
-          </group>
-        </Show>
+          </Show>
+        </group>
         <DeclarationWhereClause whereClause={props.whereClause} trailingComma />
-        <Show when={hasWhere.value}>
-          <hbr />
-        </Show>
-        <Show when={!hasWhere.value}> </Show>
         <MemberScope value={traitScope}>
-          <Block>{props.children}</Block>
+          <DeclarationBlock
+            headerGroupId={hasWhere.value ? undefined : headerGroupId}
+            newline={hasWhere.value}
+            newlineEmptyBraces={hasWhere.value}
+          >
+            {props.children}
+          </DeclarationBlock>
         </MemberScope>
       </Declaration>
     </Scope>

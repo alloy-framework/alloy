@@ -15,6 +15,10 @@ import {
 
 import type { ParameterDescriptor } from "../parameter-descriptor.js";
 import { createFunctionScope } from "../scopes/factories.js";
+import {
+  BlockLikeArgContext,
+  useReportBlockLikeWhen,
+} from "./block-like-marker.jsx";
 import { analyzeBodyChildren } from "./expression-utils.js";
 import { Parameter } from "./parameters.jsx";
 
@@ -183,53 +187,61 @@ export function ClosureExpression(props: ClosureExpressionProps): Children {
     return analysis.value.needsBlock;
   });
 
+  useReportBlockLikeWhen(
+    () => useBlock.value || analysis.value.isExplicitBlock,
+  );
+
   return (
     <Scope value={fnScope}>
       {props.async && "async "}
       {props.move && "move "}
-      <group>
-        |
-        <Show when={normalizedParams.value.length > 0}>
-          <Indent softline trailingBreak>
-            <For
-              each={normalizedParams.value}
-              comma
-              line
-              ender={<ifBreak>,</ifBreak>}
-            >
-              {(entry) =>
-                entry.kind === "descriptor" ? (
-                  <Parameter
-                    name={entry.descriptor.name}
-                    type={entry.descriptor.type}
-                    refkey={entry.descriptor.refkey}
-                    doc={entry.descriptor.doc}
-                    mutable={entry.descriptor.mutable}
-                    pattern={entry.descriptor.pattern}
-                  />
-                ) : (
-                  <>
-                    {entry.descriptor.pattern}
-                    <Show when={entry.descriptor.type !== undefined}>
-                      {": "}
-                      {entry.descriptor.type}
-                    </Show>
-                  </>
-                )
-              }
-            </For>
-          </Indent>
+      <BlockLikeArgContext.Provider value={undefined}>
+        <group>
+          |
+          <Show when={normalizedParams.value.length > 0}>
+            <Indent softline trailingBreak>
+              <For
+                each={normalizedParams.value}
+                comma
+                line
+                ender={<ifBreak>,</ifBreak>}
+              >
+                {(entry) =>
+                  entry.kind === "descriptor" ? (
+                    <Parameter
+                      name={entry.descriptor.name}
+                      type={entry.descriptor.type}
+                      refkey={entry.descriptor.refkey}
+                      doc={entry.descriptor.doc}
+                      mutable={entry.descriptor.mutable}
+                      pattern={entry.descriptor.pattern}
+                    />
+                  ) : (
+                    <>
+                      {entry.descriptor.pattern}
+                      <Show when={entry.descriptor.type !== undefined}>
+                        {": "}
+                        {entry.descriptor.type}
+                      </Show>
+                    </>
+                  )
+                }
+              </For>
+            </Indent>
+          </Show>
+          |
+        </group>
+        <Show when={props.returnType !== undefined}>
+          {" -> "}
+          {props.returnType}
         </Show>
-        |
-      </group>
-      <Show when={props.returnType !== undefined}>
-        {" -> "}
-        {props.returnType}
-      </Show>
+      </BlockLikeArgContext.Provider>
       <Switch>
         <Match when={useBlock.value}>
           {" "}
-          <Block>{props.children}</Block>
+          <BlockLikeArgContext.Provider value={undefined}>
+            <Block>{props.children}</Block>
+          </BlockLikeArgContext.Provider>
         </Match>
         <Match when={!analysis.value.isEmpty}> {props.children}</Match>
       </Switch>

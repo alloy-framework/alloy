@@ -1,5 +1,12 @@
 # Changelog - @alloy-js/babel-preset
 
+## 0.5.0
+
+### Features
+
+- [#478](https://github.com/alloy-framework/alloy/pull/478) Replace the forked `@alloy-js/babel-plugin-jsx-dom-expressions` package with a built-in Babel 8 JSX runtime transform (`alloyJsxTransform`).
+
+
 ## 0.4.0
 
 ### Features

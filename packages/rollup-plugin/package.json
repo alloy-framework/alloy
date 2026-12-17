@@ -1,6 +1,6 @@
 {
   "name": "@alloy-js/rollup-plugin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Rollup/Vite plugin for Alloy JSX/TSX transformation via the Babel preset",
   "homepage": "https://github.com/alloy-framework/alloy",

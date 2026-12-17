@@ -7,11 +7,9 @@ it("renders Markdown components with STC", () => {
   expect(
     <Output>
       {md.SourceFile({ path: "test.md" }).children(
-        md.Section({ heading: "Guide" }).children(
-          md.Code({ lang: "ts" }).text`
+        md.Section({ heading: "Guide" }).children(md.Code({ lang: "ts" }).text`
 const answer = 42;
-          `,
-        ),
+        `),
       )}
     </Output>,
   ).toRenderTo({

@@ -24,7 +24,7 @@
     "astro-expressive-code": "catalog:",
     "sharp": "catalog:",
     "tsx": "catalog:",
-    "typescript": "5.9.3"
+    "typescript": "6.0.3"
   },
   "devDependencies": {
     "@alloy-js/core": "workspace:~",

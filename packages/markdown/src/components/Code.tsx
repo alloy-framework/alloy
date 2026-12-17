@@ -41,10 +41,18 @@ export function Code(props: CodeProps) {
     );
     return marker.repeat(length);
   });
+  // Fenced content lines always end with a line break, so the break before the
+  // closing fence already terminates a trailing newline in string bodies.
+  const content = () => {
+    const content = body();
+    return typeof content === "string" && content.endsWith("\n")
+      ? content.slice(0, -1)
+      : content;
+  };
   return (
     <List>
       {fence.value + info.value}
-      {body()}
+      {content()}
       {fence.value}
     </List>
   );

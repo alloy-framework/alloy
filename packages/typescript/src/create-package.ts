@@ -97,10 +97,9 @@ export type NamedMap<TDescriptor extends readonly NamedModuleDescriptor[]> =
     [S in Extract<TDescriptor[number], string>]: Refkey;
   } & {
     // object exports, each one is BOTH a Refkey _and_ has .static/.instance
-    [O in Extract<
-      TDescriptor[number],
-      { name: string }
-    > as O["name"]]: Refkey & {
+    [
+      O in Extract<TDescriptor[number], { name: string }> as O["name"]
+    ]: Refkey & {
       static: O extends {
         staticMembers: infer SM extends NamedModuleDescriptor[];
       }

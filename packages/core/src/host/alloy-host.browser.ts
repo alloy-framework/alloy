@@ -28,7 +28,7 @@ export const AlloyHost: AlloyHostInterface = {
 };
 
 export class AlloyFile implements AlloyFileInterface {
-  constructor(private source: string) {}
+  constructor(_source: string) {}
 
   async text(): Promise<string> {
     throw new Error(

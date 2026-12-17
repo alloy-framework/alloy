@@ -106,11 +106,11 @@ it("leaves JSX children unchanged without inspecting them for fence conflicts", 
 });
 
 it("preserves info strings containing backticks with safe tilde fences", () => {
-  const body = "before\n~~~\nafter\n";
+  const body = "before\n~~~\nafter";
   const output = renderToString(
     <Code lang={' md title="`example`" '}>{body}</Code>,
   );
-  expect(output).toBe('~~~~md title="`example`"\nbefore\n~~~\nafter\n\n~~~~');
+  expect(output).toBe('~~~~md title="`example`"\nbefore\n~~~\nafter\n~~~~');
   const tokens = marked.lexer(output);
   expect(tokens).toHaveLength(1);
   expect(tokens[0]).toMatchObject({

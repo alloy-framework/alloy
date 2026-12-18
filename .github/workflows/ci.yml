@@ -32,6 +32,9 @@ jobs:
       - name: Generate docs
         working-directory: ./packages/docs
         run: pnpm run generate-docs
+      - name: Type-check docs
+        working-directory: ./packages/docs
+        run: pnpm check
       - name: Setup Pages
         id: pages
         uses: actions/configure-pages@v5

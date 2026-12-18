@@ -28,16 +28,16 @@ export function TSConfigJson(props: TSConfigJsonProps) {
       return Array.from(rootDirs);
     }
   });
+  const rootDir = memo(() => {
+    const dirs = includeDirs();
+    return dirs.length === 1 ? dirs[0] : ".";
+  });
 
   effect(
     () => {
-      const dirs = includeDirs();
-      if (dirs.length === 1) {
-        pkg.outFileMapper.value = (path: string) =>
-          join(outDir, relative(dirs[0], path));
-      } else {
-        pkg.outFileMapper.value = (path: string) => join(outDir, path);
-      }
+      const base = rootDir();
+      pkg.outFileMapper.value = (path: string) =>
+        join(outDir, relative(base, path));
     },
     undefined,
     {
@@ -57,10 +57,11 @@ export function TSConfigJson(props: TSConfigJsonProps) {
         declaration: true,
         sourceMap: true,
         declarationMap: true,
-        outDir: "dist",
+        rootDir: rootDir(),
+        outDir,
       },
       include: includeDirs().map((d) => `${d}/**/*.ts`),
-      exclude: ["node_modules", "dist"],
+      exclude: ["node_modules", outDir],
     };
 
     return JSON.stringify(jsonContent, null, 2);

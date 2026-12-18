@@ -1,5 +1,6 @@
 {
   "$schema": "https://typedoc.org/schema.json",
+  "tsconfig": "./tsconfig.json",
   "entryPointStrategy": "packages",
   "entryPoints": [
     "packages/core",

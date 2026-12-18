@@ -58,7 +58,7 @@ it("exports source files", () => {
         "version": "1.0.0",
         "type": "module",
         "devDependencies": {
-          "typescript": "^5.5.2"
+          "typescript": "^7.1.1-rc"
         },
         "exports": {
           "./printing.js": "./dist/printing.js",
@@ -77,6 +77,7 @@ it("combines ref'd exports with explicit exports", () => {
         name="greeting-js"
         path="."
         version="1.0.0"
+        devDependencies={{ typescript: "^5.5.2" }}
         exports={{
           "./foo": "./foo/test.js",
         }}
@@ -113,5 +114,27 @@ it("combines ref'd exports with explicit exports", () => {
       }
     `,
     "tsconfig.json": expect.anything(),
+  });
+});
+
+it("keeps the emitted files and package exports aligned for a source directory", () => {
+  expect(
+    <Output>
+      <PackageDirectory
+        name="greeting-js"
+        version="1.0.0"
+        tsConfig={{ outDir: "lib" }}
+      >
+        <ts.SourceFile export="." path="src/index.ts">
+          export const greeting = "Hello world!";
+        </ts.SourceFile>
+      </PackageDirectory>
+    </Output>,
+  ).toRenderTo({
+    "src/index.ts": expect.anything(),
+    "package.json": expect.stringContaining('".": "./lib/index.js"'),
+    "tsconfig.json": expect.stringContaining(
+      '"rootDir": "src",\n    "outDir": "lib"',
+    ),
   });
 });

@@ -20,9 +20,7 @@ export interface Config {
 }
 
 /**
- * Resolve the path to the `tsc` binary shipped with the project's TypeScript
- * installation. TypeScript 7+ only exposes the compiler through its binary, so
- * we shell out to it instead of using the (removed) programmatic API.
+ * Resolve the `tsc` binary from the project's TypeScript peer dependency.
  */
 export function resolveTscBin(): string {
   const pkgJsonPath = require.resolve("typescript/package.json");

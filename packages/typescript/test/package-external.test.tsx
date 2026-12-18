@@ -50,7 +50,7 @@ it("imports external packages", () => {
           "greeting-lib": "1.0.0"
         },
         "devDependencies": {
-          "typescript": "^5.5.2"
+          "typescript": "^7.1.1-rc"
         },
         "exports": {
           ".": "./dist/ref.js"
@@ -64,7 +64,7 @@ it("imports external packages", () => {
         "version": "1.0.0",
         "type": "module",
         "devDependencies": {
-          "typescript": "^5.5.2"
+          "typescript": "^7.1.1-rc"
         },
         "exports": {
           ".": "./dist/index.js"
@@ -138,7 +138,7 @@ it("combines explicit dependencies with referenced dependencies", () => {
           "greeting-lib": "1.0.0"
         },
         "devDependencies": {
-          "typescript": "^5.5.2"
+          "typescript": "^7.1.1-rc"
         },
         "exports": {
           ".": "./dist/ref.js"
@@ -152,7 +152,7 @@ it("combines explicit dependencies with referenced dependencies", () => {
       "version": "1.0.0",
       "type": "module",
       "devDependencies": {
-        "typescript": "^5.5.2"
+        "typescript": "^7.1.1-rc"
       },
       "exports": {
         ".": "./dist/index.js"

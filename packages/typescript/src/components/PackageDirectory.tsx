@@ -67,7 +67,7 @@ export function PackageDirectory(props: PackageDirectoryProps) {
 
   const devDeps = props.devDependencies ?? {};
   if (!devDeps["typescript"]) {
-    devDeps["typescript"] = "^5.5.2";
+    devDeps["typescript"] = "^7.1.1-rc";
   }
 
   const [_, pkgJsonProps] = splitProps(props, [

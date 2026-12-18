@@ -1,0 +1,15 @@
+diff --git a/dist/index.js b/dist/index.js
+index 57534c6e7d3ea5a3313372a8164020118eee42aa..395004141c9cf7fb57fc42a449a87455d8492fdd 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -5619,6 +5619,10 @@ var indexedAccessConverter = {
+     );
+   },
+   convertType(context, type2) {
++    // Narrowed indexed accesses are represented as substitution types.
++    while (type2.isSubstitutionType()) {
++      type2 = type2.getBaseType();
++    }
+     return new IndexedAccessType(
+       convertType(context, type2.getObjectType()),
+       convertType(context, type2.getIndexType())

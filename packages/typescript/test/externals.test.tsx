@@ -43,7 +43,7 @@ it("can import builtins", () => {
           "testLib": "1.0.0"
         },
         "devDependencies": {
-          "typescript": "^5.5.2"
+          "typescript": "^7.1.1-rc"
         }
       }
     `,
@@ -222,7 +222,7 @@ it("can specify packages as dev dependencies", () => {
         "version": "1.0.0",
         "type": "module",
         "devDependencies": {
-          "typescript": "^5.5.2",
+          "typescript": "^7.1.1-rc",
           "testLib": "2.0.0"
         }
       }
@@ -261,7 +261,7 @@ it("can specify packages as peer dependencies", () => {
         "version": "1.0.0",
         "type": "module",
         "devDependencies": {
-          "typescript": "^5.5.2"
+          "typescript": "^7.1.1-rc"
         },
         "peerDependencies": {
           "testLib": "2.0.0"
@@ -302,7 +302,7 @@ it("can inherit package version as peer dependency", () => {
         "version": "1.0.0",
         "type": "module",
         "devDependencies": {
-          "typescript": "^5.5.2"
+          "typescript": "^7.1.1-rc"
         },
         "peerDependencies": {
           "testLib": "1.0.0"

@@ -41,5 +41,8 @@
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
+  "peerDependencies": {
+    "typescript": "^7.1.1-rc"
+  },
   "bugs": "https://github.com/alloy-framework/alloy/issues"
 }

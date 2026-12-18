@@ -10,23 +10,23 @@
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",
-    "build-production": "pnpm generate-docs && astro check && astro build && pnpm generate-agent-docs",
+    "build-production": "pnpm generate-docs && pnpm check && astro build && pnpm generate-agent-docs",
     "generate-docs": "pnpm check-scripts && tsx scripts/build-json.ts",
     "generate-agent-docs": "tsx scripts/generate-agent-docs.ts",
+    "check": "astro sync && tsc --noEmit --runExternalCode",
     "check-scripts": "tsc -p scripts.tsconfig.json",
     "preview": "astro preview",
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/check": "catalog:",
     "@astrojs/starlight": "catalog:",
     "astro": "catalog:",
     "astro-expressive-code": "catalog:",
     "sharp": "catalog:",
-    "tsx": "catalog:",
-    "typescript": "6.0.3"
+    "tsx": "catalog:"
   },
   "devDependencies": {
+    "@astrojs/ts-content-mapper": "catalog:",
     "@alloy-js/core": "workspace:~",
     "@alloy-js/csharp": "workspace:~",
     "@alloy-js/java": "workspace:~",
@@ -34,6 +34,7 @@
     "@alloy-js/typescript": "workspace:~",
     "@types/node": "catalog:",
     "starlight-llms-txt": "catalog:",
-    "typedoc": "catalog:"
+    "typedoc": "catalog:",
+    "typescript": "catalog:"
   }
 }
